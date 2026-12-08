@@ -12,6 +12,7 @@ import { ITEMS, rollFind, count, add } from '../game/items';
 import { Screen, esc } from '../ui/screens';
 import type { Harbor } from '../world/harbor';
 import { Market, stallUnder, STALLS, ZONE, type Loot } from './market';
+import { Sewer, SEWER, LEDGE, DUKE_X, DOOR_X, sewerDist } from './sewer';
 
 export interface MoleJourney {
   name: string;
@@ -67,6 +68,8 @@ export interface MoleDeps {
 interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Mesh }
 interface Up { stall: number; hole: Vector3; under: Vector3; underYaw: number; trip: Record<string, number>; coins: number; tins: number; t: number; hidden: boolean }
 const POP = 'pop';
+const SEWER_HIT = 'sewer';
+interface Down { under: Vector3; underYaw: number; breach: Vector3; t: number }
 const TOP = 2.5; // the square's paving
 
 export class MoleGame {
@@ -102,6 +105,12 @@ export class MoleGame {
   private hole = new Mesh(new TorusGeometry(0.2, 0.012, 6, 32).rotateX(Math.PI / 2), new MeshStandardNodeMaterial({ color: 0x000000, emissive: 0xffc070, emissiveIntensity: 1.6, transparent: true, opacity: 0.4, depthWrite: false }));
   private noticedLabel!: HTMLElement;
   private warm = 0;
+  readonly sewer = new Sewer();
+  /** Set while the mole is in the sewer. */
+  private down: Down | null = null;
+  private sewerAt: Vector3 | null = null;
+  private waterGlows: Sprite[] = [];
+  private menu: Screen | null = null;
   private senseOn = false;
   private senseT = 0;
   private diveWas = false;
@@ -120,6 +129,12 @@ export class MoleGame {
     this.market.root.visible = true;
     this.hole.visible = true; d.scene.add(this.hole);
     this.warm = 3;
+    d.scene.add(this.sewer.root);
+    this.sewer.setActive(true);
+    const st = j.story;
+    if (st.sewer) this.sewer.setBreach(new Vector3(st.bwx, st.bwy, st.bwz));
+    // running water: blue glows along the sewer in Sense
+    for (let x = SEWER.x0 + 2; x < SEWER.x1; x += 6) { const sp = new Sprite(this.glowMats.water ??= this.glowMat('water')); sp.renderOrder = 9; sp.scale.setScalar(1.8); sp.position.set(x, SEWER.y, SEWER.z); sp.visible = false; d.scene.add(sp); this.waterGlows.push(sp); }
     // footsteps over the market: a broad green "vibration" glow under each stall in Sense
     for (const [x, z] of STALLS) { const sp = new Sprite(this.glowMats.stall ??= this.glowMat('stall')); sp.renderOrder = 9; sp.scale.setScalar(2.2); sp.position.set(x, G - 0.9, z); sp.visible = false; d.scene.add(sp); this.stallGlows.push(sp); }
     this.mole.root.scale.setScalar(1.25);
@@ -170,6 +185,9 @@ export class MoleGame {
     for (const sp of this.stallGlows) this.d.scene.remove(sp);
     this.d.scene.remove(this.hole); this.hole.geometry.dispose(); (this.hole.material as any).dispose();
     this.market.dispose();
+    this.d.scene.remove(this.sewer.root); this.sewer.dispose();
+    for (const sp of this.waterGlows) this.d.scene.remove(sp);
+    this.menu?.root.remove();
     this.hills.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
     this.hillMat?.dispose();
     for (const g of this.glows) { this.d.scene.remove(g.sprite); if (g.mesh) this.d.scene.remove(g.mesh); }
@@ -191,9 +209,10 @@ export class MoleGame {
   /** Store position and tunnels in the journey before a save. */
   snapshot() {
     if (this.fainting > 0) { this.j.hunger = Math.max(this.j.hunger, 50); this.j.pos = [HOME.x, HOME.y, HOME.z + 0.6]; this.j.tunnels = this.soil.save(); return; }
-    const p = this.up ? this.up.under : this.pos;
+    const away = this.up ?? this.down;
+    const p = away ? away.under : this.pos;
     this.j.pos = [p.x, p.y, p.z];
-    this.j.yaw = this.up ? this.up.underYaw : this.yaw;
+    this.j.yaw = away ? away.underYaw : this.yaw;
     this.j.tunnels = this.soil.save();
   }
 
@@ -262,17 +281,17 @@ export class MoleGame {
   }
 
   // ------------------------------------------------------------------ worms and finds
-  private glowMats: Partial<Record<'worm' | 'find' | 'stall', SpriteNodeMaterial>> = {};
+  private glowMats: Partial<Record<'worm' | 'find' | 'stall' | 'water', SpriteNodeMaterial>> = {};
   private glowSprite(kind: 'worm' | 'find') {
     const s = new Sprite(this.glowMats[kind] ??= this.glowMat(kind));
     s.renderOrder = 9;
     s.scale.setScalar(kind === 'worm' ? 0.35 : 0.5);
     return s;
   }
-  private glowMat(kind: 'worm' | 'find' | 'stall') {
+  private glowMat(kind: 'worm' | 'find' | 'stall' | 'water') {
     const m = new SpriteNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: AdditiveBlending, fog: false });
     const r = uv().sub(0.5).length();
-    const c = kind === 'worm' ? vec3(1.0, 0.45, 0.55) : kind === 'stall' ? vec3(0.5, 0.9, 0.4).mul(0.6) : vec3(1.0, 0.8, 0.35);
+    const c = kind === 'worm' ? vec3(1.0, 0.45, 0.55) : kind === 'water' ? vec3(0.35, 0.6, 1.0).mul(0.6) : kind === 'stall' ? vec3(0.5, 0.9, 0.4).mul(0.6) : vec3(1.0, 0.8, 0.35);
     m.colorNode = c.mul(smoothstep(0.5, 0.0, r).pow(2)).mul(this.uSenseA.mul(0.85).add(0.15)).mul(sin(time.mul(kind === 'worm' ? 4 : 2)).mul(0.15).add(0.85));
     // additive: write nothing into the normal / velocity targets, or the AO draws a dark box around it
     m.mrtNode = mrt({ normal: vec4(0), velocity: vec4(0), metalrough: vec2(0) });
@@ -342,6 +361,7 @@ export class MoleGame {
   // ------------------------------------------------------------------ soil rules
   /** Why the mole can't dig here, or null. */
   private blocked(p: Vector3): string | null {
+    if (sewerDist(p) < SEWER.r + 0.18) return SEWER_HIT;
     if (p.y > G - 0.6) return stallUnder(p, 0.1) >= 0 ? POP : 'Too close to the street above. Pop up under the market stalls instead';
     if (p.y < G - 7) return 'Solid bedrock. Too deep to dig';
     if (p.x < -105 || p.x > 105 || p.z < -255 || p.z > -70) return 'The ground is too hard past here';
@@ -366,7 +386,8 @@ export class MoleGame {
     j.playtime += dt;
     if (this.fainting > 0) { this.updateFaint(dt); return null; }
     this.market.tick(dt);
-    if (this.warm > 0 && --this.warm === 0 && !this.up) { this.market.root.visible = false; this.hole.visible = false; }
+    if (this.warm > 0 && --this.warm === 0) { if (!this.up) { this.market.root.visible = false; this.hole.visible = false; } if (!this.down) this.sewer.setActive(false); }
+    if (this.down) return this.updateDown(dt);
     if (this.up) return this.updateUp(dt);
     // steer: the stick turns the snout; pitch is slower and limited so tunnels stay walkable
     this.yaw -= inp.steerX * 1.9 * dt;
@@ -383,7 +404,7 @@ export class MoleGame {
         walking = 1;
       } else {
         const why = this.blocked(head);
-        if (why === POP) { /* the action button offers the pop-up */ }
+        if (why === POP || why === SEWER_HIT) { /* the action button offers the way through */ }
         else if (why) {
           if (this.toastCD <= 0) { this.d.hud.toast(why); this.toastCD = 2.5; this.d.audio.play('bump'); }
         } else {
@@ -463,6 +484,8 @@ export class MoleGame {
       } else if (dd > 30) this.removeGlow(g);
     }
     for (const sp of this.stallGlows) sp.visible = this.sense > 0.2 && sp.position.distanceTo(this.pos) < 40;
+    for (const sp of this.waterGlows) sp.visible = this.sense > 0.2 && sp.position.distanceTo(this.pos) < 30;
+    { const head = this.pos.clone().addScaledVector(fwd, 0.24); this.sewerAt = sewerDist(head) < SEWER.r + 0.3 ? head : null; }
     this.popStall = this.pos.y > G - 1.0 && stallUnder(this.pos, 0.15) >= 0 ? stallUnder(this.pos, 0.15) : -1;
     const dm = Math.floor(j.story.dug ?? 0);
     if (dm !== this.dugShown) { this.dugShown = dm; if (j.chapter === 1 && dm <= 8) this.d.hud.goal(this.goal(), dm === 8); if (dm === 8) this.checkChapter(); }
@@ -519,7 +542,8 @@ export class MoleGame {
       for (const g of this.glows) if (g.kind === 'worm') { const dd = g.pos.distanceTo(this.pos); if (dd < bd) { bd = dd; best = g; } }
       if (best) return { pos: best.pos, label: 'Worm' };
     }
-    if (j.chapter >= 2 && !this.up) {
+    if (j.chapter === 2 && (j.story.stolen ?? 0) >= 3 && !j.story.sewer && !this.down) return { pos: new Vector3(this.pos.x < SEWER.x0 ? SEWER.x0 + 1 : this.pos.x > SEWER.x1 ? SEWER.x1 - 1 : this.pos.x, SEWER.y, SEWER.z), label: 'Running water' };
+    if (j.chapter >= 2 && !this.up && !((j.story.stolen ?? 0) >= 3)) {
       let best: Vector3 | null = null, bd = 1e9;
       for (const [x, z] of STALLS) { const v = new Vector3(x, G, z), dd = v.distanceTo(this.pos); if (dd < bd) { bd = dd; best = v; } }
       if (best && bd > 2) return { pos: best, label: 'Market' };
@@ -545,6 +569,7 @@ export class MoleGame {
       return 'Ring for Biscuit';
     }
     if (this.popStall >= 0) { if (pressed) this.popUp(this.popStall); return 'Pop up under the stall'; }
+    if (this.sewerAt) { if (pressed) this.enterSewer(this.sewerAt); return j.story.sewer ? 'Climb into the sewer' : 'Break into the old sewer'; }
     const hungerMax = 100 + j.upgrades.belly * 40;
     const food = Object.values(ITEMS).filter((d) => d.kind === 'food' && count(j.items, d.id) > 0).sort((a, b) => a.food! - b.food!)[0];
     if (food && j.hunger < hungerMax - food.food! * 0.8) {
@@ -708,6 +733,163 @@ export class MoleGame {
     return null;
   }
 
+  // ------------------------------------------------------------------ the sewer
+  private enterSewer(head: Vector3) {
+    const j = this.j, st = j.story;
+    const breach = new Vector3(MathUtils.clamp(head.x, SEWER.x0 + 0.6, SEWER.x1 - 0.6), head.y, head.z);
+    if (!st.sewer) { this.d.hud.banner('The old sewer', 'Chapter 2'); this.d.audio.play('levelup'); }
+    else this.d.audio.play('drop');
+    st.sewer = 1; st.bwx = breach.x; st.bwy = breach.y; st.bwz = breach.z;
+    this.sewer.setBreach(breach);
+    this.down = { under: this.pos.clone(), underYaw: this.yaw, breach, t: 0 };
+    this.sewer.setActive(true);
+    this.soil.root.visible = false;
+    for (const g of this.glows) { g.sprite.visible = false; if (g.mesh) g.mesh.visible = false; }
+    for (const sp of [...this.stallGlows, ...this.waterGlows]) sp.visible = false;
+    this.senseOn = false; this.d.input.setPressed('dive', false);
+    this.d.input.setLabels('Walk', 'Sense');
+    this.pos.set(breach.x, LEDGE.y, (LEDGE.z0 + LEDGE.z1) / 2);
+    this.yaw = breach.x < DOOR_X ? Math.PI / 2 : -Math.PI / 2; // face along the ledge toward the market door
+    this.d.camera.position.copy(this.pos).add(new Vector3(-Math.sin(this.yaw) * 0.7, 0.35, 0));
+    this.d.hud.goal(this.goal());
+    this.d.save();
+  }
+
+  private leaveSewer() {
+    const u = this.down!;
+    this.down = null;
+    this.sewer.setActive(false);
+    this.soil.root.visible = true;
+    this.d.input.setLabels('Dig', 'Sense');
+    this.light.intensity = 3.2;
+    this.pos.copy(u.under); this.yaw = u.underYaw + Math.PI; this.pitch = 0;
+    const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    // facing back up the tunnel: the camera sits at the sewer end of it
+    this.trail = this.trail.map(() => this.pos.clone().addScaledVector(back, 0.12));
+    this.d.camera.position.copy(this.pos).addScaledVector(back, 0.1).add(new Vector3(0, 0.06, 0));
+    this.d.hud.goal(this.goal());
+    this.d.save();
+  }
+
+  private updateDown(dt: number): string | null {
+    const u = this.down!, j = this.j, inp = this.d.input.state;
+    u.t += dt;
+    this.yaw -= inp.steerX * 2.2 * dt;
+    const fwd = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    let moving = 0;
+    if (inp.flap) {
+      const n = this.pos.clone().addScaledVector(fwd, 0.85 * dt);
+      n.x = MathUtils.clamp(n.x, SEWER.x0 + 0.3, SEWER.x1 - 0.3);
+      n.z = MathUtils.clamp(n.z, LEDGE.z0 + 0.06, LEDGE.z1 - 0.04);
+      // round the Duke's throne, not through it
+      // round the Duke, his guards and the doorman, not through them
+      for (const [ox, oz, r] of [[DUKE_X, LEDGE.z0 + 0.1, 0.24], [DUKE_X - 0.42, LEDGE.z0 + 0.12, 0.2], [DUKE_X + 0.42, LEDGE.z0 + 0.12, 0.2], [DOOR_X + 0.32, LEDGE.z0 + 0.12, 0.14]]) {
+        const dx = n.x - ox, dz = n.z - oz, d = Math.hypot(dx, dz);
+        if (d < r) { if (d < 1e-4) n.x = ox - r; else { n.x = ox + (dx / d) * r; n.z = oz + (dz / d) * r; } }
+      }
+      n.z = MathUtils.clamp(n.z, LEDGE.z0 + 0.06, LEDGE.z1 - 0.04);
+      moving = n.distanceTo(this.pos) > 1e-4 ? 1 : 0;
+      this.pos.copy(n);
+    }
+    j.hunger = Math.max(0, j.hunger - 0.28 * dt);
+    if (j.hunger <= 0) { this.leaveSewer(); this.startFaint(); return null; }
+    const talking = !!this.menu?.open && this.menuOpen;
+    this.sewer.update(dt, j.playtime, talking);
+    this.mole.walk = MathUtils.damp(this.mole.walk, moving, 8, dt);
+    this.mole.dig = MathUtils.damp(this.mole.dig, 0, 8, dt);
+    this.mole.update(dt);
+    this.mole.root.position.copy(this.pos);
+    this.mole.root.rotation.set(0, this.yaw, 0);
+    // camera: behind along the ledge, kept inside the barrel and off the water
+    const cam = this.d.camera;
+    const want = this.pos.clone().addScaledVector(fwd, -0.85).add(new Vector3(0, 0.38, 0));
+    const off = new Vector3(0, want.y - SEWER.y, want.z - SEWER.z), dd = off.length();
+    if (dd > SEWER.r - 0.12) { off.multiplyScalar((SEWER.r - 0.12) / dd); want.y = SEWER.y + off.y; want.z = SEWER.z + off.z; }
+    want.x = MathUtils.clamp(want.x, SEWER.x0 + 0.1, SEWER.x1 - 0.1);
+    cam.position.lerp(want, 1 - Math.exp(-dt * 6));
+    cam.lookAt(this.pos.clone().addScaledVector(fwd, 0.7).add(new Vector3(0, 0.1, 0)));
+    if (Math.abs(cam.fov - 58) > 0.1) { cam.fov = 58; cam.updateProjectionMatrix(); }
+    this.mole.root.visible = cam.position.distanceTo(this.pos) > 0.3;
+    this.light.intensity = 1.4; this.light.position.copy(cam.position).add(new Vector3(0, 0.1, 0));
+    this.updateHud(0);
+    const tgt = !j.story.mkt ? { pos: new Vector3(DOOR_X, LEDGE.y, LEDGE.z0), label: 'Market door' } : !j.story.duke ? { pos: new Vector3(DUKE_X, LEDGE.y, LEDGE.z0), label: 'The Duke' } : { pos: u.breach, label: 'Your tunnel' };
+    this.d.hud.update(dt, cam, { stamina: j.stamina, staminaMax: 100, heading: this.yaw, target: tgt, birdPos: this.pos });
+    if (u.t < 0.5) return null;
+    if (Math.abs(this.pos.x - DUKE_X) < 0.7) { if (inp.action) this.openDuke(); return j.story.duke ? 'Greet The Duke' : 'Talk to The Duke'; }
+    if (Math.abs(this.pos.x - DOOR_X) < 0.55) { if (inp.action) this.openMarket(); return 'Knock on the market door'; }
+    if (Math.abs(this.pos.x - u.breach.x) < 0.45) { if (inp.action) { this.leaveSewer(); return null; } return 'Climb back into your tunnel'; }
+    return null;
+  }
+
+  private dukeCut() { return this.j.story.duke ? 1 : 0.7; }
+
+  private showMenu(cls: string, title: string, html: string, onClick: (b: HTMLElement) => void) {
+    this.menu?.root.remove();
+    this.menu = new Screen(cls, `<div class="panel tall"><h2>${title}</h2><div class="body">${html}</div><button type="button" class="primary" data-a="back">Done</button></div>`);
+    this.menu.root.onclick = (e) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('[data-a="back"]')) { this.closeSell(); return; }
+      const b = el.closest('button[data-x]') as HTMLElement | null;
+      if (b && !(b as HTMLButtonElement).disabled) onClick(b);
+    };
+    this.menuOpen = true;
+    this.d.input.setVisible(false);
+    this.menu.show();
+  }
+
+  private openDuke() {
+    const j = this.j, st = j.story;
+    const first = !st.dukeMet;
+    st.dukeMet = 1;
+    if (st.duke) {
+      this.showMenu('moleduke', 'The Duke', `<p class="owner">"Our little digger. Business good? Of course it is. You're under my protection."</p><p class="fine">You've paid your dues. Sell at the Animal Market at full rates.</p>`, () => {});
+      return;
+    }
+    const lines = first
+      ? `<p class="owner">The candle gutters. A large rat in a bottle-cap crown peers at you through a monocle.</p>
+         <p class="owner">"Well, well. A <b>mole</b>. In <b>my</b> sewers. Every tunnel under Old Town pays the Duke, little one. Every worm, every coin."</p>
+         <p class="owner">"My lads take three in ten from everything you sell at the Market. Or pay me <b>100 Coins</b>, once, and you dig in peace."</p>`
+      : `<p class="owner">"Back already? Have you got my hundred?"</p>`;
+    const render = () => `${lines}<p class="fine">You have ${j.coins} Coins.</p>
+      <button type="button" class="primary" data-x="pay" ${j.coins < 100 ? 'disabled' : ''}>Pay 100 Coins</button>
+      <button type="button" class="link" data-x="later">Not today</button>`;
+    this.showMenu('moleduke', 'The Duke', render(), (b) => {
+      if (b.dataset.x === 'later') { this.closeSell(); this.d.hud.say('Tick tock, little digger.', this.sewer.duke.root.position.clone().add(new Vector3(0, 0.3, 0)), 'The Duke'); return; }
+      j.coins -= 100; st.duke = 1;
+      this.d.hud.setCoins(j.coins, 0, true);
+      this.d.audio.play('levelup');
+      this.closeSell();
+      this.d.hud.banner('Paid off The Duke', 'Full price at the Market');
+      this.d.hud.say('A pleasure doing business. Dig in peace.', this.sewer.duke.root.position.clone().add(new Vector3(0, 0.3, 0)), 'The Duke');
+      this.checkChapter();
+    });
+  }
+
+  private openMarket() {
+    const j = this.j, st = j.story;
+    if (!st.mkt) { st.mkt = 1; this.d.audio.play('levelup'); this.d.hud.banner('The Animal Market', 'Found the way in'); }
+    const render = () => {
+      const cut = this.dukeCut();
+      const rows = Object.values(ITEMS).filter((d) => (d.kind === 'valuable' || d.kind === 'food') && count(j.items, d.id) > 0).map((d) => {
+        const price = Math.max(1, Math.round(d.price * (d.kind === 'valuable' ? 0.9 : 1) * cut));
+        return `<div class="up"><div><b>${d.icon} ${esc(d.name)}</b><span>${d.rarity} · you have ${count(j.items, d.id)}</span></div><button type="button" data-x="${d.id}">${price}</button></div>`;
+      }).join('');
+      return `<p class="owner">A mouse in a waistcoat opens the door a crack, sniffs you, and waves you through. Lanterns, stalls of bottle caps and buttons, a toad weighing seeds. Gus the toad runs the buying counter.</p>
+        <p class="fine">Gus pays 90% of value for valuables and full price for food${cut < 1 ? '. <b>The Duke\'s rats take 30%</b> of every sale until you pay him off' : ''}.</p>
+        ${rows || '<p class="fine">Nothing to sell. Bring finds, or food from the farmers\' market.</p>'}`;
+    };
+    this.showMenu('molemarket', 'The Animal Market', render(), (b) => {
+      const d = ITEMS[b.dataset.x!];
+      if (!d || !count(j.items, d.id)) return;
+      const price = Math.max(1, Math.round(d.price * (d.kind === 'valuable' ? 0.9 : 1) * this.dukeCut()));
+      add(j.items, d.id, -1); j.coins += price;
+      this.d.audio.play('coin');
+      this.d.hud.setCoins(j.coins, 0, true);
+      this.menu!.q('.body').innerHTML = render();
+    });
+    this.checkChapter();
+  }
+
   goal(): string {
     const j = this.j, st = j.story;
     if (j.chapter === 1) {
@@ -717,11 +899,22 @@ export class MoleGame {
     }
     if (!st.popped) return 'Follow the footsteps (green when you Sense) to the market in the square, and pop up under a stall';
     if ((st.stolen ?? 0) < 3) return `Steal from the market without being seen (${st.stolen ?? 0}/3). Stay under the cloth, watch the boots`;
-    return 'The sewer line and The Duke come in the next update. Keep digging and stealing';
+    if (j.chapter === 2) {
+      if (!st.sewer) return 'Tap Sense and listen for running water (blue). Dig down to the old sewer line';
+      if (!st.mkt) return 'Find the Animal Market door in the sewer: follow the lantern light east';
+      if (!st.duke) return (st.dukeMet ? 'Pay The Duke his 100 Coins' : 'Someone is holding court in the sewer, under the candle. Go and see') + ' (west of the market door)';
+    }
+    return 'Chapter 3 comes next: your first crew and a burrow HQ. Keep digging, stealing and selling';
   }
 
   private checkChapter() {
     const j = this.j, st = j.story;
+    if (j.chapter === 2 && st.popped && (st.stolen ?? 0) >= 3 && st.sewer && st.mkt && st.duke) {
+      j.chapter = 3;
+      this.d.hud.banner('Chapter 2 complete', 'Making a name');
+      this.d.audio.play('levelup');
+      this.d.save();
+    }
     if (j.chapter === 1 && (st.dug ?? 0) >= 8 && (st.worms ?? 0) >= 5 && st.sold) {
       j.chapter = 2;
       this.d.hud.banner('Chapter 1 complete', 'Nobody no more');
@@ -766,6 +959,7 @@ export class MoleGame {
 
   closeSell() {
     this.sell?.hide();
+    this.menu?.hide();
     this.menuOpen = false;
     this.d.input.setVisible(true);
     this.d.hud.goal(this.goal());
