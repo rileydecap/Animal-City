@@ -109,7 +109,10 @@ export class Input {
     this.actionBtn.hidden = false;
   }
 
-  setVisible(v: boolean) { this.el.hidden = !v; this.enabled = v; }
+  setVisible(v: boolean) { this.el.hidden = !v; this.enabled = v; this.clearQueued(); this.flapTouch = false; this.diveTouch = false; }
+  clearQueued() { this.actionQueued = false; this.pauseQueued = false; }
+  /** Pause key pressed while menus are open (consumes it). */
+  takePause() { const p = this.pauseQueued; this.pauseQueued = false; return p; }
 
   update() {
     const k = this.keys, s = this.state;

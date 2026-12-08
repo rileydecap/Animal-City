@@ -86,11 +86,19 @@ export class Jobs {
   private t = 0;
   current: Job | null = null;
   guidance = true;
+  touch = true;
 
   constructor(private scene: Scene, private places: Place[], private j: PelicanJourney, private ui: JobUI) {
     this.destBeacon.setColor(0x7ec8ff);
     this.destBeacon.setAlpha(0);
     scene.add(this.destBeacon.group);
+  }
+
+  dispose() {
+    for (const x of this.jobs) { this.scene.remove(x.critter.group); this.scene.remove(x.beacon.group); }
+    this.scene.remove(this.destBeacon.group);
+    this.jobs = [];
+    this.current = null;
   }
 
   place(id: string) { return this.places.find((p) => p.id === id)!; }
@@ -149,7 +157,7 @@ export class Jobs {
 
   near(job: Job, f: Flight) {
     const d = new Vector3(f.pos.x - job.critter.group.position.x, 0, f.pos.z - job.critter.group.position.z).length();
-    return d < 3.2 && Math.abs(f.pos.y - job.critter.group.position.y) < 1.2;
+    return d < 6.5 && Math.abs(f.pos.y - job.critter.group.position.y) < 1.6;
   }
 
   /** Returns the label for the action button, or null. */
@@ -181,7 +189,7 @@ export class Jobs {
       if (steep && !job.def.likesThrills) job.comfort -= 6 * dt;
       this.destBeacon.group.position.copy(job.to.pos);
       this.destBeacon.setAlpha(this.guidance ? MathUtils.clamp(f.pos.distanceTo(job.to.pos) / 10 - 0.2, 0, 1) : 0);
-      if (f.mode === 'perched' && new Vector3(f.pos.x - job.to.pos.x, 0, f.pos.z - job.to.pos.z).length() < 4 && Math.abs(f.pos.y - 0.24 - job.to.pos.y) < 1.5) {
+      if (f.mode === 'perched' && new Vector3(f.pos.x - job.to.pos.x, 0, f.pos.z - job.to.pos.z).length() < 7 && Math.abs(f.pos.y - 0.24 - job.to.pos.y) < 1.8) {
         this.deliver(job, f);
       }
       return null;
@@ -195,9 +203,9 @@ export class Jobs {
       if (action) this.tryPickup(job, f);
       break;
     }
-    if (this.j.tutorial === 1 && f.mode !== 'perched' && f.mode !== 'takeoff') { this.j.tutorial = 2; this.ui.goal('Fly to Pip at the old pier and land beside him'); }
-    if (this.j.tutorial === 0 && f.mode === 'takeoff') { this.j.tutorial = 1; this.ui.goal('Let go of Flap to glide. Steer with the stick'); }
-    if (this.j.tutorial === 2 && label) { this.j.tutorial = 3; this.ui.goal('Tap the orange button to pick up Pip'); }
+    if (this.j.tutorial === 1 && f.mode !== 'perched' && f.mode !== 'takeoff') { this.j.tutorial = 2; this.ui.goal('Glide down onto the old pier next to Pip. Slow down to land'); }
+    if (this.j.tutorial === 0 && f.mode === 'takeoff') { this.j.tutorial = 1; this.ui.goal(this.touch ? 'Let go of Flap to glide. Drag on the left to steer' : 'Let go of Space to glide. Steer with WASD'); }
+    if (this.j.tutorial === 2 && label) { this.j.tutorial = 3; this.ui.goal(this.touch ? 'Tap the orange button to pick up Pip' : 'Press E to pick up Pip'); }
 
     // remove refused/leaving passengers, and spawn new ones
     for (const job of [...this.jobs]) if (job.state === 'leaving' && job.t > 2.5) this.remove(job);
@@ -297,6 +305,15 @@ export class Jobs {
     this.ui.sound('drop');
     this.ui.toast('Passenger dropped. Trust −5');
     this.ui.goal('Find another passenger');
+    if (this.j.tutorial < 99) {
+      // the first ride must always be possible: Pip swims back to the pier
+      setTimeout(() => {
+        this.remove(job);
+        this.spawn(REGULARS[0], this.place('old pier'), this.place('boat 1'));
+        this.j.tutorial = 2;
+        this.ui.goal('Pip swam back to the old pier. Try again, gently');
+      }, 2500);
+    }
   }
 
   /** Where the compass should point. */

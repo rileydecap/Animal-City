@@ -21,7 +21,7 @@ export class ChaseCam {
     if (!this.init) this.yaw = f.yaw;
     let dy = f.yaw - this.yaw;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.yaw += dy * (1 - Math.exp(-dt * (perched ? 1.5 : 2.4)));
+    this.yaw += dy * (1 - Math.exp(-dt * (perched ? 1.5 : 3.6)));
     this.orbit *= Math.exp(-dt * 0.8);
     const yaw = this.yaw + this.orbit;
 
@@ -34,7 +34,7 @@ export class ChaseCam {
     want.y = Math.max(want.y, wh + 0.6);
 
     // look a little ahead of the bird so you see where you're going
-    const ahead = f.pos.clone().addScaledVector(f.forward, perched ? 1.5 : 3 + sp * 0.15).add(new Vector3(0, perched ? 0.35 : 0.2, 0));
+    const ahead = f.pos.clone().addScaledVector(f.forward, perched ? 1.5 : 1.6 + sp * 0.07).add(new Vector3(0, perched ? 0.35 : 0.2, 0));
     if (!this.init) { this.pos.copy(want); this.look.copy(ahead); this.init = true; }
     const k = 1 - Math.exp(-dt * (perched ? 3 : 5));
     this.pos.lerp(want, k);

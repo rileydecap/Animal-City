@@ -46,6 +46,7 @@ export class Flight {
   private flapPhase = 0;
   private flapAmt = 0;
   private modeT = 0;
+  private flapReleased = true;
   private lastBeat = 0;
   private q = new Quaternion();
   private e = new Euler(0, 0, 0, 'YXZ');
@@ -65,6 +66,7 @@ export class Flight {
     this.mode = 'perched';
     this.perchedOn = on;
     this.modeT = 0;
+    this.flapReleased = false;
     this.sync(0);
   }
 
@@ -151,7 +153,17 @@ export class Flight {
     this.pitch = MathUtils.damp(this.pitch, 0, 6, dt);
     this.bank = MathUtils.damp(this.bank, 0, 6, dt);
     this.stamina = Math.min(this.staminaMax, this.stamina + 12 * dt);
-    if (inp.flap && this.modeT > 0.35) this.takeOff();
+    if (!inp.flap) this.flapReleased = true;
+    // waddle: push the stick forward to hop along the surface you're on
+    const s = this.perchedOn;
+    if (s && inp.steerY > 0.35) {
+      const nx = this.pos.x + Math.sin(this.yaw) * 1.4 * dt, nz = this.pos.z + Math.cos(this.yaw) * 1.4 * dt;
+      if (nx > s.min.x + 0.2 && nx < s.max.x - 0.2 && nz > s.min.z + 0.2 && nz < s.max.z - 0.2) {
+        this.pos.x = nx; this.pos.z = nz;
+        this.pos.y = solidTop(s, nx) + 0.24 + Math.abs(Math.sin(this.modeT * 9)) * 0.04;
+      }
+    }
+    if (inp.flap && this.flapReleased && this.modeT > 0.35) this.takeOff();
     this.pelican.updateIdle(dt);
     this.sync(dt);
   }
@@ -167,7 +179,8 @@ export class Flight {
     this.pitch = MathUtils.damp(this.pitch, 0, 4, dt);
     this.bank = MathUtils.damp(this.bank, 0, 4, dt);
     this.stamina = Math.min(this.staminaMax, this.stamina + 8 * dt);
-    if (inp.flap && this.modeT > 0.4) this.takeOff();
+    if (!inp.flap) this.flapReleased = true;
+    if (inp.flap && this.flapReleased && this.modeT > 0.4) this.takeOff();
     this.pelican.updateIdle(dt);
     this.sync(dt);
   }
@@ -226,6 +239,7 @@ export class Flight {
       // plunge dive: in head first like a real brown pelican, bob up sitting on the water
       this.mode = 'swimming';
       this.modeT = 0;
+      this.flapReleased = false;
       this.pos.y = wh - 0.1;
       const sp = this.speed;
       this.speed = 0.5;
@@ -237,6 +251,7 @@ export class Flight {
       // a proper water landing: feet first, skid to a stop
       this.mode = 'swimming';
       this.modeT = 0;
+      this.flapReleased = false;
       this.pos.y = wh + 0.12;
       this.speed = Math.min(this.speed, 2);
       this.lastImpact = descent;

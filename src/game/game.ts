@@ -9,6 +9,7 @@ import { Input } from './input';
 import { ChaseCam } from './chaseCam';
 import { Jobs, TRUST_LEVELS, trustLevel } from './jobs';
 import { Fishery } from './fish';
+import { Beacon } from './beacon';
 import { Audio } from './audio';
 import { SaveStore, newPelican, type PelicanJourney } from './save';
 import { buildPlaces } from './places';
@@ -49,11 +50,17 @@ export class Game {
   private titleT = 0;
   private settingsBack: () => void = () => {};
   private saveT = 0;
+  private marketBeacon = new Beacon(16, 0.7);
+  private marketPos = new Vector3(-22, 2.4, -31);
 
   constructor(private d: GameDeps) {
     this.village = new Village(d.harbor);
     d.scene.add(this.village.root);
     this.village.setTier(0);
+    this.marketBeacon.setColor(0x9ad86a);
+    this.marketBeacon.group.position.copy(this.marketPos);
+    this.marketBeacon.setAlpha(0);
+    d.scene.add(this.marketBeacon.group);
     this.fish = new Fishery(d.scene, [new Vector3(-30, 0, 30), new Vector3(40, 0, 48), new Vector3(8, 0, 70)]);
     this.flight = new Flight(d.pelican, d.harbor.solids, d.waterH, {
       onFlapBeat: () => this.audio.play('flap'),
@@ -71,7 +78,8 @@ export class Game {
     this.hud.setVisible(false);
     this.input.setVisible(false);
     document.body.classList.add('game');
-    addEventListener('pointerdown', () => this.audio.unlock(), { capture: true });
+    for (const ev of ['pointerdown', 'touchend', 'click']) addEventListener(ev, () => this.audio.unlock(), { capture: true });
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
     addEventListener('keydown', () => this.audio.unlock(), { capture: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') { this.pause(); this.save(); } });
   }
@@ -104,6 +112,7 @@ export class Game {
       onSettings: () => { this.settingsBack = () => this.swap('title'); this.openSettings(); },
     });
     this.screens.choose ??= chooseScreen(() => { this.audio.play('ui'); this.swap('name'); }, () => this.swap('title'));
+    const full = this.saves.root.cities.length >= 3 && this.saves.root.cities.every((c) => c.journeys.pelican);
     this.screens.name ??= nameScreen((c) => this.newJourney(c.name, c.variant, c.accessory), () => this.swap('choose'), (c) => this.d.pelican.setLook(c.variant, c.accessory));
     this.screens.pause ??= pauseScreen({
       onResume: () => this.resume(),
@@ -116,12 +125,16 @@ export class Game {
     this.screens.journal ??= listScreen('journal', 'Journal', () => this.swap('pause'));
     this.screens.settings ??= listScreen('settings', 'Settings', () => this.settingsBack());
     this.screens.market ??= listScreen('market', 'Animal Market', () => { this.swap(null); this.state = 'play'; });
+    const note = this.screens.name.root.querySelector('.fullnote');
+    if (full && !note) this.screens.name.q('.actions').insertAdjacentHTML('beforebegin', '<p class="fine fullnote">All 3 Cities have a pelican. Starting replaces the oldest one.</p>');
+    if (!full) note?.remove();
     this.swap('title');
   }
 
   private newJourney(name: string, variant: number, accessory: 'none' | 'band' | 'bandana') {
     let city = this.saves.root.cities.findIndex((c) => !c.journeys.pelican);
-    if (city < 0) city = this.saves.root.cities.length < 3 ? this.saves.newCity() : 0;
+    if (city < 0) city = this.saves.root.cities.length < 3 ? this.saves.newCity() : this.saves.root.cities.reduce((a, c) => (c.created < this.saves.root.cities[a].created ? c.id : a), 0);
+    this.saves.root.cities[city].created = Date.now();
     this.saves.root.cities[city].journeys.pelican = newPelican(name, variant, accessory);
     this.startJourney(city);
   }
@@ -134,7 +147,7 @@ export class Game {
     this.applyUpgrades();
     const places = buildPlaces(this.d.harbor);
     if (this.j.upgrades.nest >= 2) places.push({ id: 'launch deck', label: 'the launch deck', short: 'Launch deck', pos: new Vector3(24, 3.37, -1) });
-    this.jobs?.jobs.forEach((x) => { this.d.scene.remove(x.critter.group); this.d.scene.remove(x.beacon.group); });
+    this.jobs?.dispose();
     this.jobs = new Jobs(this.d.scene, places, this.j, {
       say: (t, at, who) => this.hud.say(t, at, who),
       goal: (t) => this.hud.goal(t),
@@ -163,6 +176,7 @@ export class Game {
   }
 
   resume() {
+    this.input.clearQueued();
     this.state = 'play';
     this.swap(null);
     this.input.setVisible(true);
@@ -341,12 +355,14 @@ export class Game {
       const c = this.d.harbor.perch;
       const a = 2.4 + this.titleT * 0.04;
       cam.position.set(c.x + Math.sin(a) * 5.5, c.y + 1.2 + Math.sin(this.titleT * 0.2) * 0.3, c.z + Math.cos(a) * 5.5);
-      cam.lookAt(c.x, c.y + 0.9, c.z);
+      cam.lookAt(c.x, c.y - 0.2, c.z);
       if (Math.abs(cam.fov - 50) > 0.1) { cam.fov = 50; cam.updateProjectionMatrix(); }
       return;
     }
+    if (this.state === 'paused' && this.input.takePause() && this.screens.pause.open) { this.resume(); return; }
     if (this.state !== 'play') return;
     const inp = this.input;
+    if (this.jobs) this.jobs.touch = inp.state.usingTouch;
     inp.update();
     if (inp.state.pause) { this.pause(); return; }
     this.flight.update(dt, inp.state);
@@ -355,8 +371,8 @@ export class Game {
     const j = this.j!;
     // other actions when no passenger action is offered
     const grounded = this.flight.mode === 'perched' || this.flight.mode === 'swimming';
-    if (!label && grounded) {
-      const atMarket = this.flight.perchedOn?.name === 'quay' && Math.hypot(this.flight.pos.x + 22, this.flight.pos.z + 32) < 9;
+    const atMarket = grounded && this.flight.perchedOn?.name === 'quay' && Math.hypot(this.flight.pos.x - this.marketPos.x, this.flight.pos.z - this.marketPos.z) < 10;
+    if (!label) {
       if (atMarket) { label = 'Open the market'; if (inp.state.action) this.openMarket(); }
       else if (j.fish > 0 && this.flight.stamina < this.flight.staminaMax * 0.7) {
         label = 'Eat a fish';
@@ -368,6 +384,9 @@ export class Game {
     if (this.flight.stamina < 1 && this.flight.mode === 'flying' && !(this as any)._tiredT) { this.hud.toast('Out of breath: glide down and rest'); (this as any)._tiredT = 4; }
     (this as any)._tiredT = Math.max(0, ((this as any)._tiredT ?? 0) - dt);
 
+    this.marketBeacon.setAlpha(j.fish > 0 && !this.jobs?.current ? MathUtils.clamp(this.flight.pos.distanceTo(this.marketPos) / 10 - 0.3, 0, 1) : 0);
+    if (j.fish >= this.fishCap() && !this.jobs?.current && !(this as any)._fullNote) { (this as any)._fullNote = true; this.hud.goal('Pouch full: sell your fish at the fish market (green light)'); }
+    if (j.fish < this.fishCap()) (this as any)._fullNote = false;
     this.chase.update(dt, this.flight, innerWidth < innerHeight);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
@@ -375,7 +394,7 @@ export class Game {
     }
     const groundY = this.d.waterH(this.flight.pos.x, this.flight.pos.z);
     this.audio.update(this.flight.speed, this.flight.pos.y - groundY, this.flight.mode === 'flying' || this.flight.mode === 'takeoff');
-    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.jobs?.target() ?? null, birdPos: this.flight.pos });
+    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: !this.jobs?.current && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.jobs?.target() ?? null, birdPos: this.flight.pos });
     j.playtime += dt;
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }

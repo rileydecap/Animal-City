@@ -14,7 +14,8 @@ export class Audio {
 
   /** Call from a user gesture. */
   unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') this.ctx.resume(); return; }
+    try { (navigator as any).audioSession && ((navigator as any).audioSession.type = 'playback'); } catch { /* not supported */ }
     const C = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
     if (!C) return;
     const ctx = new C();
