@@ -16,14 +16,26 @@ const QUALITIES: Array<[string, QualitySetting]> = [['Auto', 'auto'], ['Low', 'l
 
 export function buildShowcaseUI(h: Hooks) {
   const root = document.getElementById('ui')!;
+  const debug = new URLSearchParams(location.search).has('debug');
   root.innerHTML = `
     <div class="topline glass fade-idle"><b>The old pier</b> · drag to look around</div>
-    <div class="fps glass fade-idle" aria-hidden="true"></div>
-    <div class="dock glass fade-idle" role="group" aria-label="Scene controls">
+    ${debug ? '<div class="fps glass" aria-hidden="true"></div>' : ''}
+    <button type="button" class="pill glass fade-idle" aria-expanded="false" aria-controls="scene-dock">Scene</button>
+    <div id="scene-dock" class="dock glass" role="group" aria-label="Scene controls" hidden>
       <div class="row"><span>Time</span><div class="seg" data-k="time"></div></div>
       <div class="row"><span>Weather</span><div class="seg" data-k="weather"></div></div>
       <div class="row"><span>Quality</span><div class="seg" data-k="quality"></div></div>
     </div>`;
+  const pill = root.querySelector('.pill') as HTMLButtonElement;
+  const dock = root.querySelector('.dock') as HTMLElement;
+  const setOpen = (open: boolean) => {
+    dock.hidden = !open;
+    pill.setAttribute('aria-expanded', String(open));
+    pill.textContent = open ? 'Done' : 'Scene';
+    document.body.classList.toggle('dock-open', open);
+  };
+  pill.onclick = () => setOpen(pill.getAttribute('aria-expanded') !== 'true');
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
   const seg = (k: string) => root.querySelector(`[data-k="${k}"]`) as HTMLElement;
   const fill = (el: HTMLElement, items: Array<[string, any]>, isOn: (v: any) => boolean, set: (v: any) => void) => {
     el.innerHTML = items.map(([label, v], i) => `<button type="button" data-i="${i}" aria-pressed="${isOn(v)}">${label}</button>`).join('');
@@ -44,14 +56,14 @@ export function buildShowcaseUI(h: Hooks) {
   const wakeUI = () => {
     document.body.classList.remove('ui-idle');
     clearTimeout(idle);
-    idle = window.setTimeout(() => document.body.classList.add('ui-idle'), 4000);
+    idle = window.setTimeout(() => { if (dock.hidden) document.body.classList.add('ui-idle'); }, 4000);
   };
   addEventListener('pointerdown', wakeUI);
   addEventListener('keydown', wakeUI);
   wakeUI();
 
-  const fpsEl = root.querySelector('.fps') as HTMLElement;
+  const fpsEl = root.querySelector('.fps') as HTMLElement | null;
   return {
-    setFps(fps: number, preset: string) { fpsEl.textContent = `${Math.round(fps)} fps · ${preset} · ${h.backend}`; },
+    setFps(fps: number, preset: string) { if (fpsEl) fpsEl.textContent = `${Math.round(fps)} fps · ${preset} · ${h.backend}`; },
   };
 }
