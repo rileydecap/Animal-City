@@ -168,7 +168,10 @@ export class Game {
       paid: (b, t, n, tr) => { this.chase.closeUp = 2.5; this.hud.paid(b, t, n, tr); this.refreshHud(); this.story?.poke(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
-      levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
+      levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(['', 'Animals start waving you down', 'Regulars come to you. Fares +25%', 'Favorite! Fares +75%. Rush jobs pay double', 'Legend! Fares doubled. The whole city knows you'][lvl - 1]); },
+      delivered: (info) => this.story?.onDelivered(info),
+      isNight: () => this.isNight(),
+      boardOpen: () => (this.j?.story.c2 ?? 0) >= 4,
     });
     this.jobs.start();
     this.story?.dispose();
@@ -183,6 +186,8 @@ export class Game {
       buildBoard: () => { this.village.setBoard(true); this.refreshHud(); this.save(); },
     }, { pierEnd: H.places['main pier end'], tower: H.places['clock tower'], home: this.village.home });
     this.story.towerSolid = () => H.solids.find((x) => x.name === 'clock tower');
+    this.story.spawnStoryFlight = (def, from, to) => { this.jobs?.spawnStory(def, from, to); };
+    this.story.hasJob = (id) => !!this.jobs?.jobs.some((x) => x.def.id === id && x.state !== 'leaving');
     this.village.setBoard((this.j.story.c2 ?? 0) >= 4);
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
     this.flight.perch(this.d.harbor.perch, Math.PI, this.d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
@@ -224,6 +229,9 @@ export class Game {
     this.flight.stamina = Math.min(this.flight.stamina, this.flight.staminaMax);
     this.village.setTier(u.nest);
   }
+
+  /** Night by the sky clock: the environment's hour is read through the camera layer hook. */
+  isNight() { const h = (window as any).__ac?.env?.hour ?? 12; return h < 5.6 || h > 20; }
 
   private fishCap() { return [2, 4, 6][this.j!.upgrades.pouch]; }
 
@@ -270,7 +278,7 @@ export class Game {
       <p><small>${ch.sub}</small></p>
       ${objs.map(([t, done]) => `<p class="obj${done ? ' done' : ''}">${done ? '✓' : '○'} ${esc(t)}</p>`).join('')}
       <h3>Pelican Air</h3>
-      <p>Trust ${lvl}: ${TRUST_LEVELS[lvl - 1].name} (${j.trust} points${lvl < 3 ? `, next level at ${TRUST_LEVELS[lvl].at}` : ''})</p>
+      <p>Trust ${lvl}: ${TRUST_LEVELS[lvl - 1].name} (${j.trust} points${lvl < TRUST_LEVELS.length ? `, next level at ${TRUST_LEVELS[lvl].at}` : ''})</p>
       <p>${j.deliveries} passengers delivered · ${j.fish} fish in your pouch</p>
       <h3>Regulars</h3>
       ${regs.map(([id, n, d]) => j.regulars[id]?.met ? `<p><b>${n}</b> · ${j.regulars[id].rides} rides<br><small>${d}</small></p>` : `<p class="dim">??? · not met yet</p>`).join('')}
@@ -354,7 +362,7 @@ export class Game {
     const j = this.j!;
     this.hud.setCoins(j.coins, j.earnedToday, instant);
     const lvl = trustLevel(j.trust);
-    this.hud.setTrust(j.trust, lvl, TRUST_LEVELS[lvl - 1].name, lvl < 3 ? TRUST_LEVELS[lvl].at : null, TRUST_LEVELS[lvl - 1].at);
+    this.hud.setTrust(j.trust, lvl, TRUST_LEVELS[lvl - 1].name, lvl < TRUST_LEVELS.length ? TRUST_LEVELS[lvl].at : null, TRUST_LEVELS[lvl - 1].at);
   }
 
   // ------------------------------------------------------------------ events

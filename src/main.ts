@@ -129,6 +129,8 @@ async function boot() {
   env.weather = (params.get('weather') as Weather) || 'clear';
   env.settle();
   if (!game) { useShot(params.get('shot') || 'hero'); document.body.classList.add('showcase'); }
+  // the game day runs (about 24 real minutes); photo mode keeps the clock still
+  if (game && !params.has('hour')) env.timeScale = 1;
 
   const ui = buildShowcaseUI({
     getHour: () => env.hour,

@@ -24,10 +24,24 @@ export interface StoryUI {
 export const CHAPTERS = [
   { n: 1, title: 'Nobody', sub: 'Beg for rides. Earn a little trust. Fix up one nest.' },
   { n: 2, title: 'Making a name', sub: 'A rival rules the harbour sky. Show him who flies best.' },
-  { n: 3, title: 'Going pro', sub: 'Coming in the next update.' },
+  { n: 3, title: 'Going pro', sub: 'Rush jobs, night flights, and a passenger with a secret.' },
+  { n: 4, title: 'The boss', sub: 'Coming in the next update.' },
 ];
 
 const GRISTLE = 'Captain Gristle';
+
+/** Chapter 3 story flight: Pip's uncle, who has seen plans he shouldn't have. */
+const BARTLEBY = {
+  id: 'bartleby', name: 'Uncle Bartleby', kind: 'mouse', regular: true, story: true, likesThrills: false, tipMul: 2, tipNote: 'and a warning', unlock: 1,
+  lines: {
+    ask: ['Psst. You are the pelican Pip talks about? Get me to the old pier. Quietly.'],
+    pick: ['I was in the office under the clock tower. Humans with drawings. Lots of drawings.', 'They had a name on every page: GREYLINE DEVELOPMENTS.'],
+    scared: ['Not so steep! I am carrying secrets!'], thrill: [],
+    bump: ['Careful! If I fall, nobody hears what I saw!'],
+    thanks: ['They want to knock down the piers. YOUR pier. And the market. Tell everyone.'],
+    refuse: ['Not now. Someone is watching.'],
+  },
+};
 const BOARD_COST = 150;
 
 /** Race checkpoints, harbour to Old Town, then land on the clock tower balcony. */
@@ -126,7 +140,13 @@ export class Story {
       ['Beat Captain Gristle to the clock tower', this.step >= 3],
       [`Open the booking board at your village (${BOARD_COST} Coins)`, this.step >= 4],
     ];
-    return [['Chapter 3 arrives in the next update. Keep flying!', false]];
+    if (j.chapter === 3) return [
+      ['Become a Favorite (150 trust)', trustLevel(j.trust) >= 4],
+      [`Deliver 3 rush jobs on time (${Math.min(3, j.story.rush ?? 0)}/3)`, (j.story.rush ?? 0) >= 3],
+      ['Fly a passenger at night', (j.story.night ?? 0) >= 1],
+      ['Story flight: a mouse with something to tell you', (j.story.c3 ?? 0) >= 2],
+    ];
+    return [['Chapter 4 arrives in the next update. Keep flying!', false]];
   }
 
   // ------------------------------------------------------------------ chapter flow
@@ -169,6 +189,44 @@ export class Story {
     this.gYaw = 0;
   }
 
+  /** Every delivery reports here: chapter 3 counts rush and night flights, and finishes on the story flight. */
+  onDelivered(info: { id: string; rush: boolean; onTime: boolean; night: boolean }) {
+    const st = this.j.story;
+    if (this.j.chapter !== 3) return;
+    if (info.rush && info.onTime) { st.rush = (st.rush ?? 0) + 1; if (st.rush <= 3) this.ui.toast(`Rush delivered on time (${st.rush}/3)`); }
+    if (info.night && !(st.night >= 1)) { st.night = 1; this.ui.toast('Chapter goal: night flight done'); }
+    if (info.id === 'bartleby') {
+      st.c3 = 2;
+      this.later(2500, () => {
+        this.j.chapter = 4;
+        this.ui.banner('Greyline Developments', 'Chapter 3 complete');
+        this.ui.sound('levelup');
+        this.later(4200, () => this.ui.toast('Chapter 4: The boss arrives in the next update'));
+      });
+    }
+  }
+
+  /** The story flight passenger, spawned through the jobs system when chapter 3's other goals are done. */
+  spawnStoryFlight: ((def: any, from: string, to: string) => void) | null = null;
+  hasJob: ((id: string) => boolean) | null = null;
+  private respawnAt = 0;
+
+  private checkCh3() {
+    const j = this.j, st = j.story;
+    if (j.chapter !== 3) return;
+    // the story passenger must always be somewhere: respawn him if he was dropped or the game reloaded
+    if (st.c3 === 1 && this.hasJob && !this.hasJob('bartleby') && this.spawnStoryFlight && this.t > this.respawnAt) {
+      this.respawnAt = this.t + 5;
+      this.spawnStoryFlight(BARTLEBY, 'north roof', 'old pier');
+    }
+    if ((st.c3 ?? 0) >= 1) return;
+    if (trustLevel(j.trust) >= 4 && (st.rush ?? 0) >= 3 && (st.night ?? 0) >= 1 && this.spawnStoryFlight) {
+      st.c3 = 1;
+      this.spawnStoryFlight(BARTLEBY, 'north roof', 'old pier');
+      this.ui.toast('Someone is waiting on the rooftops by the clock tower...');
+    }
+  }
+
   /** Called after each delivery and upgrade so chapter goals advance right away. */
   poke() { this.checkCh1(); }
 
@@ -178,6 +236,7 @@ export class Story {
     this.t += dt;
     this.talkLock = Math.max(0, this.talkLock - dt);
     this.checkCh1();
+    this.checkCh3();
     this.updateGristle(dt, f);
     if (this.j.chapter !== 2) return null;
     if (this.racing || this.race === 'done') return this.updateRace(dt, f);
@@ -201,7 +260,8 @@ export class Story {
         this.ui.sound('levelup');
         this.ui.banner('Booking board open', 'Chapter 2 complete');
         this.j.chapter = 3;
-        this.later(3800, () => this.ui.toast('Chapter 3: Going pro arrives in the next update'));
+        this.later(3800, () => { this.ui.banner(`Chapter 3: ${CHAPTERS[2].title}`, 'Chapter 2 complete'); this.ui.sound('levelup'); });
+        this.later(7600, () => this.ui.toast('Rush jobs (red lights) pay double if you are quick'));
       }
       return `Build the booking board (${BOARD_COST})`;
     }

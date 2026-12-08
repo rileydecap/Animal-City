@@ -12,8 +12,13 @@ export const TRUST_LEVELS: Array<{ at: number; name: string }> = [
   { at: 0, name: 'Stranger' },
   { at: 25, name: 'Known' },
   { at: 70, name: 'Trusted' },
+  { at: 150, name: 'Favorite' },
+  { at: 280, name: 'Legend' },
 ];
-export const trustLevel = (t: number) => (t >= 70 ? 3 : t >= 25 ? 2 : 1);
+export const MAX_TRUST_LEVEL = TRUST_LEVELS.length;
+export const trustLevel = (t: number) => { let l = 1; for (let i = 0; i < TRUST_LEVELS.length; i++) if (t >= TRUST_LEVELS[i].at) l = i + 1; return l; };
+/** Fare multiplier by trust level: Trusted +25%, Favorite +75%, Legend +100%. */
+export const fareMul = (lvl: number) => [1, 1, 1.25, 1.75, 2][lvl - 1] ?? 1;
 
 interface PassengerDef {
   id: string; name: string; kind: CritterKind; regular: boolean;
@@ -21,6 +26,8 @@ interface PassengerDef {
   lines: { ask: string[]; pick: string[]; scared: string[]; thrill: string[]; bump: string[]; thanks: string[]; refuse: string[] };
   route?: [string, string];
   unlock: number; // trust level needed to show up
+  /** Story passengers: not counted as random, delivered event reported to the story. */
+  story?: boolean;
 }
 
 const COMMON = {
@@ -74,6 +81,12 @@ const RANDOMS: Array<Omit<PassengerDef, 'id' | 'route' | 'unlock' | 'regular'>> 
 ];
 
 export interface JobUI {
+  /** Called after every delivery (for story and chapter goals). */
+  delivered?(info: { id: string; rush: boolean; onTime: boolean; night: boolean; comfort: number }): void;
+  /** Is it night now? (night flights pay more) */
+  isNight?(): boolean;
+  /** Is the booking board open? (rush jobs) */
+  boardOpen?(): boolean;
   say(text: string, at: Vector3, who?: string): void;
   goal(text: string): void;
   paid(base: number, tip: number, note: string, trustDelta: number): void;
@@ -86,6 +99,8 @@ type JobState = 'waiting' | 'carrying' | 'leaving';
 interface Job {
   def: PassengerDef; from: Place; to: Place; critter: Critter; beacon: Beacon;
   state: JobState; asked: boolean; pay: number; comfort: number; t: number; tCarry: number; lineCD: number; thrillCD: number;
+  rush: number; // seconds allowed once picked up (0 = not a rush job)
+  night: boolean;
 }
 
 export class Jobs {
@@ -119,7 +134,10 @@ export class Jobs {
 
   place(id: string) { return this.places.find((p) => p.id === id)!; }
 
-  private spawn(def: PassengerDef, from: Place, to: Place) {
+  /** Story passengers are placed by the story, not the spawner. */
+  spawnStory(def: PassengerDef, fromId: string, toId: string) { return this.spawn(def, this.place(fromId), this.place(toId)); }
+
+  private spawn(def: PassengerDef, from: Place, to: Place, rush = false) {
     const critter = makeCritter(def.kind);
     critter.group.scale.setScalar(1.35); // a little larger than life so they read on a phone
     critter.group.position.copy(from.pos).add(new Vector3((Math.random() - 0.5) * 0.6, 0, (Math.random() - 0.5) * 0.6));
@@ -130,8 +148,10 @@ export class Jobs {
     this.scene.add(beacon.group);
     const dist = from.pos.distanceTo(to.pos);
     const lvl = trustLevel(this.j.trust);
-    const pay = Math.round((5 + dist * 0.12) * (lvl >= 3 ? 1.25 : 1));
-    const job: Job = { def, from, to, critter, beacon, state: 'waiting', asked: false, pay, comfort: 100, t: 0, tCarry: 0, lineCD: 0, thrillCD: 0 };
+    const night = !!this.ui.isNight?.();
+    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 2 : 1) * (night ? 1.5 : 1));
+    if (rush) beacon.setColor(0xff4a3a);
+    const job: Job = { def, from, to, critter, beacon, state: 'waiting', asked: false, pay, comfort: 100, t: 0, tCarry: 0, lineCD: 0, thrillCD: 0, rush: rush ? Math.round(dist / 9 + 10) : 0, night };
     this.jobs.push(job);
     return job;
   }
@@ -159,7 +179,8 @@ export class Jobs {
     const dests = this.places.filter((p) => p !== from && p.pos.distanceTo(from.pos) > 18);
     const to = dests[Math.floor(Math.random() * dests.length)];
     const r = RANDOMS[Math.floor(Math.random() * RANDOMS.length)];
-    this.spawn({ ...r, id: `r${Math.random()}`, regular: false, unlock: 1 }, from, to);
+    const rush = lvl >= 3 && !!this.ui.boardOpen?.() && from.pos.distanceTo(to.pos) > 30 && Math.random() < 0.3;
+    this.spawn({ ...r, id: `r${Math.random()}`, regular: false, unlock: 1, name: rush ? r.name.replace(/^A /, 'A hurried ') : r.name }, from, to, rush);
   }
 
   /** First ride: Pip waits at the old pier nest. */
@@ -205,6 +226,10 @@ export class Jobs {
         job.lineCD = 3.5;
       }
       if (steep && !job.def.likesThrills) job.comfort -= 6 * dt;
+      if (job.rush) {
+        const left = Math.ceil(job.rush - job.tCarry);
+        this.ui.goal(left > 0 ? `Rush! ${left}s to ${job.to.short}` : `Late! Still fly to ${job.to.short}`);
+      }
       this.destBeacon.group.position.copy(job.to.pos);
       this.destBeacon.setAlpha(this.guidance ? MathUtils.clamp(f.pos.distanceTo(job.to.pos) / 10 - 0.2, 0, 1) : 0);
       if (f.mode === 'perched' && new Vector3(f.pos.x - job.to.pos.x, 0, f.pos.z - job.to.pos.z).length() < 7 && Math.abs(f.pos.y - 0.24 - job.to.pos.y) < 1.8) {
@@ -259,7 +284,9 @@ export class Jobs {
     job.beacon.setAlpha(0);
     this.ui.sound('pickup');
     this.timers.push(window.setTimeout(() => this.ui.say(pick(job.def.lines.pick), f.pos, job.def.name), 1400));
-    this.ui.goal(`Fly ${job.def.regular ? job.def.name : 'your passenger'} to ${job.to.label}`);
+    this.ui.goal(job.rush ? `Rush! ${job.rush}s to ${job.to.short}` : `Fly ${job.def.regular || job.def.story ? job.def.name : 'your passenger'} to ${job.to.label}`);
+    if (job.rush) this.ui.toast(`Rush job: double fare if you make it in ${job.rush}s`);
+    else if (job.night) this.ui.toast('Night flight: +50% fare');
     if (this.j.tutorial < 99) this.j.tutorial = 4;
     const reg = this.j.regulars[job.def.id];
     if (job.def.regular && !reg) this.j.regulars[job.def.id] = { rides: 0, met: true };
@@ -270,6 +297,8 @@ export class Jobs {
     const par = dist / 9 + 8; // seconds for a relaxed direct flight
     const speedK = MathUtils.clamp((par - job.tCarry) / par + 0.5, 0, 1);
     const comfortK = MathUtils.clamp(job.comfort / 100, 0, 1.1);
+    const onTime = !job.rush || job.tCarry <= job.rush;
+    if (!onTime) job.pay = Math.round(job.pay / 2); // the rush premium is lost
     const tip = Math.round(job.pay * 0.5 * comfortK * (0.5 + speedK * 0.5) * job.def.tipMul);
     const trustDelta = Math.round(3 + comfortK * 3 + (job.def.regular ? 1 : 0));
     const before = trustLevel(this.j.trust);
@@ -285,7 +314,8 @@ export class Jobs {
     this.current = null;
     this.destBeacon.setAlpha(0);
     this.ui.say(pick(job.def.lines.thanks), job.critter.group.position, job.def.name);
-    this.ui.paid(job.pay, tip, job.comfort > 90 ? (job.def.tipNote ? `Smooth flight tip ${job.def.tipNote}` : 'Smooth flight tip') : job.comfort > 60 ? 'Tip' : 'Bumpy ride, small tip', trustDelta);
+    this.ui.delivered?.({ id: job.def.id, rush: !!job.rush, onTime, night: job.night, comfort: job.comfort });
+    this.ui.paid(job.pay, tip, job.rush && !onTime ? 'Late, no rush bonus. Tip' : job.comfort > 90 ? (job.def.tipNote ? `Smooth flight tip ${job.def.tipNote}` : 'Smooth flight tip') : job.comfort > 60 ? 'Tip' : 'Bumpy ride, small tip', trustDelta);
     this.ui.sound('coin');
     const after = trustLevel(this.j.trust);
     if (after > before) { this.ui.levelUp(after, TRUST_LEVELS[after - 1].name); this.ui.sound('levelup'); }
@@ -338,7 +368,7 @@ export class Jobs {
 
   private nextTrustHint() {
     const lvl = trustLevel(this.j.trust);
-    if (lvl >= 3) return 'Trusted! Regulars will find you. Look for orange lights';
+    if (lvl >= MAX_TRUST_LEVEL) return 'Legend! The whole city knows Pelican Air';
     const need = TRUST_LEVELS[lvl].at - this.j.trust;
     return `${need} more trust to become ${TRUST_LEVELS[lvl].name}. Find your next passenger`;
   }
