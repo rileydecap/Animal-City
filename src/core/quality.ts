@@ -45,13 +45,13 @@ export const PRESETS: Record<PresetName, Preset> = {
     name: 'high', maxDpr: 2, shadowMapSize: 2048, shadowCascades: 3, shadowFar: 140,
     featherShells: 14, waterReflection: 0.5, waterSegments: 256,
     bloom: true, ao: true, ssr: false, dof: true, motionBlur: false, filmGrain: true,
-    antialias: 'traa', rainDrops: 6000, maxLampLights: 4,
+    antialias: 'smaa', rainDrops: 6000, maxLampLights: 4,
   },
   ultra: {
     name: 'ultra', maxDpr: 2, shadowMapSize: 4096, shadowCascades: 4, shadowFar: 200,
     featherShells: 22, waterReflection: 1, waterSegments: 384,
     bloom: true, ao: true, ssr: true, dof: true, motionBlur: true, filmGrain: true,
-    antialias: 'traa', rainDrops: 10000, maxLampLights: 6,
+    antialias: 'smaa', rainDrops: 10000, maxLampLights: 6,
   },
 };
 
@@ -82,4 +82,17 @@ export function loadQualitySetting(): QualitySetting {
 }
 export function saveQualitySetting(q: QualitySetting) {
   try { localStorage.setItem(KEY, q); } catch { /* storage blocked */ }
+}
+
+/** Debug: `?pp=dof:0,antialias:smaa` overrides preset fields (for A/B checks). */
+export function applyDebugOverrides(p: Preset): Preset {
+  const raw = new URLSearchParams(location.search).get('pp');
+  if (!raw) return p;
+  const o: any = { ...p };
+  for (const kv of raw.split(',')) {
+    const [k, v] = kv.split(':');
+    if (!(k in o)) continue;
+    o[k] = typeof o[k] === 'boolean' ? v === '1' || v === 'true' : typeof o[k] === 'number' ? Number(v) : v;
+  }
+  return o as Preset;
 }

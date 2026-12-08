@@ -102,7 +102,7 @@ export class Pipeline {
       const vig = smoothstep(0.95, 0.35, d).mul(0.28).add(0.72);
       return vec4(c.mul(vig), 1);
     })();
-    if (p.name === 'ultra' || p.name === 'high') out = chromaticAberration(out, 0.6, null, 1.0);
+    if (p.name === 'ultra' || p.name === 'high') out = chromaticAberration(out, 0.12, vec2(0.5, 0.5), 1.0);
     if (p.filmGrain) {
       const base = out;
       out = Fn(() => {

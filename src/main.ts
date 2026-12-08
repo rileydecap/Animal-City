@@ -5,7 +5,7 @@
 import { WebGPURenderer, PerspectiveCamera, Scene, AgXToneMapping, ACESFilmicToneMapping, Vector3, Timer, MathUtils } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { env, Weather } from './core/environment';
-import { PRESETS, ORDER, autoPreset, loadQualitySetting, saveQualitySetting, PresetName, QualitySetting, Preset } from './core/quality';
+import { PRESETS, ORDER, autoPreset, loadQualitySetting, saveQualitySetting, PresetName, QualitySetting, Preset, applyDebugOverrides } from './core/quality';
 import { SkySystem } from './render/sky';
 import { Water } from './render/water';
 import { installFog, Rain } from './render/weather';
@@ -32,7 +32,7 @@ async function boot() {
   renderer.shadowMap.enabled = !params.has('noshadow');
 
   const qSetting: QualitySetting = (params.get('q') as QualitySetting) || loadQualitySetting();
-  let preset: Preset = PRESETS[qSetting === 'auto' ? autoPreset(isWebGPU) : (qSetting as PresetName)];
+  let preset: Preset = applyDebugOverrides(PRESETS[qSetting === 'auto' ? autoPreset(isWebGPU) : (qSetting as PresetName)]);
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 6000);
@@ -77,8 +77,8 @@ async function boot() {
   };
   const rel = (x: number, y: number, z: number) => pelican.root.localToWorld(new Vector3(x, y, z));
   pelican.root.updateMatrixWorld(true);
-  shots.side = { pos: rel(1.5, 0.4, 0.1), target: rel(0, 0.28, 0) };
-  shots.front = { pos: rel(0.7, 0.45, 1.3), target: rel(0, 0.3, 0.05) };
+  shots.side = { pos: rel(2.6, 0.4, 0.1), target: rel(0, 0.28, 0) };
+  shots.front = { pos: rel(1.0, 0.5, 1.9), target: rel(0, 0.3, 0.05) };
   shots.back = { pos: rel(-0.9, 0.75, -1.1), target: rel(0, 0.25, 0) };
   const useShot = (name: string) => {
     const s = shots[name] ?? shots.hero;
@@ -106,7 +106,7 @@ async function boot() {
 
   const applyPreset = (name: PresetName) => {
     // Geometry counts (shells, water grid, rain) are fixed at build; a reload applies them fully.
-    preset = PRESETS[name];
+    preset = applyDebugOverrides(PRESETS[name]);
     sky.applyShadowPreset(preset);
     pipeline.setPreset(preset);
     resize();

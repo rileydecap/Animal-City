@@ -22,9 +22,9 @@ const C = (h: number) => new Color(h); // sRGB hex -> linear Color
 // Plumage palette (adult brown pelican, early breeding).
 const PAL = {
   crown: C(0xe9dca2), head: C(0xf1ece0), foreneck: C(0xeae4d6), hindneck: C(0x3e2417),
-  back: C(0x4a453f), backEdge: C(0x8f897e), belly: C(0x26221f), tail: C(0x34302b),
+  back: C(0x575049), backEdge: C(0x8f897e), belly: C(0x26221f), tail: C(0x34302b),
   primary: C(0x1f1c1a), secondary: C(0x2f2a26), covert: C(0x5a554e), covertEdge: C(0x8d877c), under: C(0x8a857d),
-  bill: C(0x8f8476), billTip: C(0xb5785a), pouch: C(0x2c2b26), skin: C(0x6f5a55), feet: C(0x2a2927),
+  bill: C(0x8a8278), billTip: C(0x9c6a52), pouch: C(0x2c2b26), skin: C(0x6f5a55), feet: C(0x2a2927),
 };
 
 // ---------------------------------------------------------------- loft helper
@@ -217,9 +217,9 @@ export class Pelican {
     ], false, 'centripetal');
     const key: Array<[number, number, number, number]> = [
       // s, half-width, half-height, vertical offset
-      [0.0, 0.02, 0.016, 0], [0.07, 0.055, 0.03, 0], [0.18, 0.105, 0.075, -0.01], [0.32, 0.138, 0.115, -0.03],
-      [0.46, 0.145, 0.13, -0.035], [0.56, 0.125, 0.125, -0.02], [0.64, 0.085, 0.09, -0.005], [0.72, 0.062, 0.064, 0],
-      [0.84, 0.056, 0.058, 0], [0.93, 0.058, 0.062, 0], [1.0, 0.05, 0.055, 0],
+      [0.0, 0.02, 0.016, 0], [0.07, 0.055, 0.03, 0], [0.18, 0.105, 0.075, -0.01], [0.32, 0.142, 0.125, -0.035],
+      [0.46, 0.15, 0.142, -0.04], [0.56, 0.128, 0.13, -0.025], [0.64, 0.08, 0.085, -0.005], [0.72, 0.05, 0.054, 0],
+      [0.84, 0.042, 0.047, 0], [0.93, 0.044, 0.05, 0], [1.0, 0.042, 0.047, 0],
     ];
     this.prof = (s: number) => {
       let k = 0;
@@ -236,8 +236,8 @@ export class Pelican {
       new Vector3(0, 0.5, 0.1), new Vector3(0, 0.515, 0.145), new Vector3(0, 0.5, 0.195), new Vector3(0, 0.477, 0.232),
     ], false, 'centripetal');
     const hg = loft(head, (s) => ({
-      w: (0.043 * Math.sin(Math.min(1, s * 2.2) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 2.5) * 0.5),
-      h: (0.047 * Math.sin(Math.min(1, s * 2.4) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 1.8) * 0.6),
+      w: (0.05 * Math.sin(Math.min(1, s * 2.2) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 2.5) * 0.5),
+      h: (0.054 * Math.sin(Math.min(1, s * 2.4) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 1.8) * 0.6),
       dy: s * 0.004,
     }), 40, 36);
     this.featherCoat(hg, (a, b) => this.headColor(a, b), { thick: 0.006, rows: 40, cols: 30, headW: () => float(1) });
@@ -294,7 +294,7 @@ export class Pelican {
     const tip = base.clone().addScaledVector(dir, L);
     // upper mandible
     const upCurve = new CatmullRomCurve3([base, base.clone().lerp(tip, 0.5).add(new Vector3(0, 0.006, 0)), tip.clone().add(new Vector3(0, 0.004, 0))]);
-    const upG = loft(upCurve, (s) => ({ w: MathUtils.lerp(0.03, 0.019, Math.pow(s, 0.6)) + (s > 0.85 ? 0.004 : 0), h: MathUtils.lerp(0.024, 0.009, s) }), 40, 20);
+    const upG = loft(upCurve, (s) => ({ w: MathUtils.lerp(0.036, 0.026, Math.pow(s, 0.6)) + 0.006 * MathUtils.smoothstep(s, 0.8, 0.95) - 0.012 * MathUtils.smoothstep(s, 0.96, 1.0), h: MathUtils.lerp(0.018, 0.008, s) + 0.004 * MathUtils.smoothstep(s, 0.9, 1.0) }), 48, 24);
     const billM = new MeshPhysicalNodeMaterial({ roughness: 0.38, clearcoat: 0.3, clearcoatRoughness: 0.3 });
     const sp = attribute('sp', 'vec2');
     billM.colorNode = Fn(() => {
@@ -314,7 +314,7 @@ export class Pelican {
     const ramM = new MeshStandardNodeMaterial({ color: PAL.bill, roughness: 0.45 });
     for (const side of [-1, 1]) {
       const c = new CatmullRomCurve3([base.clone().add(new Vector3(side * 0.022, -0.02, -0.01)), base.clone().lerp(tip, 0.5).add(new Vector3(side * 0.018, -0.016, 0)), tip.clone().add(new Vector3(side * 0.008, -0.012, -0.012))]);
-      H.add(new Mesh(loft(c, () => ({ w: 0.005, h: 0.006 }), 24, 8), ramM));
+      H.add(new Mesh(loft(c, (t) => ({ w: 0.007 - t * 0.002, h: 0.008 - t * 0.002 }), 24, 10), ramM));
     }
     // throat pouch: a U-shaped membrane hanging between the rami; vertex shader stretches it with uPouch.
     const pouchCurve = new CatmullRomCurve3([
@@ -327,7 +327,8 @@ export class Pelican {
     pouchM.positionNode = Fn(() => {
       const below = clamp(sin(sp.y.mul(Math.PI * 2)).negate(), 0, 1); // 1 at the bottom of the section
       const bulge = sin(sp.x.mul(Math.PI)).mul(below);
-      return positionLocal.add(vec3(0, -1, 0.15).mul(bulge.mul(pouchAmt).mul(0.13))).add(normalLocal.mul(bulge.mul(pouchAmt).mul(0.02)));
+      const amt = pouchAmt.max(0.15); // a relaxed pouch always sags a little
+      return positionLocal.add(vec3(0, -1, 0.15).mul(bulge.mul(amt).mul(0.13))).add(normalLocal.mul(bulge.mul(amt).mul(0.02)));
     })();
     pouchM.colorNode = Fn(() => {
       const wrinkles = sin(sp.x.mul(140).add(mx_noise_float(vec2(sp.x.mul(20), sp.y.mul(8))).mul(4))).mul(0.5).add(0.5);
