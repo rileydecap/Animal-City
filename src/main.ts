@@ -150,7 +150,12 @@ async function boot() {
       getQuality: () => loadQualitySetting(),
       setQuality: (q) => { saveQualitySetting(q); applyPreset(q === 'auto' ? autoPreset(isWebGPU) : q); },
       getHour: () => env.hour,
-      makePelican: () => new Pelican(preset),
+      makePelican: () => {
+        // crew birds are seen from afar: a couple of plumage shells, no shadows
+        const p = new Pelican({ ...preset, featherShells: Math.min(2, preset.featherShells) });
+        p.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = false; } });
+        return p;
+      },
       setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
     });
     if (params.has('debug')) document.body.classList.add('debug');

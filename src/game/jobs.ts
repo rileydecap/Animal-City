@@ -161,7 +161,7 @@ export class Jobs {
     const dist = from.pos.distanceTo(to.pos);
     const lvl = trustLevel(this.j.trust);
     const night = false; // decided at pickup
-    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 1.6 : 1) * (def.cargo ? 1.5 : 1));
+    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 1.6 : 1) * (def.cargo ? 1.8 : 1));
     if (rush) beacon.setColor(0xff4a3a);
     const job: Job = { def, from, to, critter, beacon, state: 'waiting', asked: false, pay, comfort: 100, t: 0, tCarry: 0, lineCD: 0, thrillCD: 0, rush: rush ? Math.round(dist / 9 + 10) : 0, night };
     this.jobs.push(job);
@@ -317,7 +317,7 @@ export class Jobs {
     const onTime = !job.rush || job.tCarry <= job.rush;
     if (!onTime) job.pay = Math.round(job.pay / 2); // the rush premium is lost
     job.pay = Math.round(job.pay * (this.ui.payMul?.() ?? 1));
-    const tip = Math.round(job.pay * 0.5 * comfortK * (0.5 + speedK * 0.5) * job.def.tipMul * (job.def.cargo ? 1 : this.ui.tipMul?.() ?? 1));
+    const tip = Math.round(job.pay * 0.5 * comfortK * (0.5 + speedK * 0.5) * job.def.tipMul * (this.ui.tipMul?.() ?? 1));
     const trustDelta = Math.round(3 + comfortK * 3 + (job.def.regular ? 1 : 0));
     const before = trustLevel(this.j.trust);
     this.j.coins += job.pay + tip;

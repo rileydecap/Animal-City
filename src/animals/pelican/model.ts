@@ -620,6 +620,16 @@ export class Pelican {
     if (!this.accessories.parent) this.root.add(this.accessories);
   }
 
+  /** Free GPU resources (crew birds that leave); the shared feather atlas stays. */
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse((o: any) => {
+      if (!o.isMesh) return;
+      o.geometry?.dispose();
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) m?.dispose();
+    });
+  }
+
   /** Flight pose: wings spread (fold 0) to half-tucked for dives, flap -1..1, legs tucked. */
   updateFlight(dt: number, o: { fold: number; flap: number; legs: number; pouch: number; lookYaw: number }) {
     this.t += dt;

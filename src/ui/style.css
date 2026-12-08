@@ -265,3 +265,6 @@ button { touch-action: manipulation; }
 .crewc .seg button { min-height: 40px; font-size: 12px; padding: 0 4px; line-height: 1.1; }
 .crewc .seg button.on { background: rgba(255,255,255,0.92); color: #11161a; text-shadow: none; }
 .crewc .ghost { justify-self: end; background: transparent; border: 1px solid rgba(255,255,255,0.2); color: var(--ink-dim); border-radius: 10px; min-height: 36px; padding: 0 12px; }
+.crewc .stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; grid-auto-flow: column; column-gap: 8px; }
+.crewc .stats span { font-size: 13px; letter-spacing: 1px; color: #ffd27a; }
+.crewc .seg button:disabled { opacity: 0.35; }

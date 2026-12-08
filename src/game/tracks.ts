@@ -20,9 +20,9 @@ export const TRACKS: Track[] = [
   { id: 'gear', name: 'Gear', icon: '🎒', tiers: [
     { name: 'Leather saddle', what: 'Passengers ride in comfort: tips +25%.', cost: 250, sets: { saddle: 1 } },
     { name: 'Headlamp', what: 'A brass lamp for night flights: night fares +75% instead of +25%.', cost: 1200, sets: { lamp: 1 } },
-    { name: 'Cargo harness', what: 'Carry parcels: no complaints, fares +50%.', cost: 2000, sets: { harness: 1 } },
-    { name: 'Fishing goggles', what: 'Catch two fish with every dive.', cost: 3500, sets: { goggles: 1 } },
-    { name: 'Gold-trimmed saddle', what: 'Riders pay for style: all fares +20%.', cost: 8000, sets: { gild: 1 } },
+    { name: 'Cargo harness', what: 'Carry parcels too: they never complain and pay +80%.', cost: 900, sets: { harness: 1 } },
+    { name: 'Fishing goggles', what: 'Catch two fish with every dive.', cost: 1200, sets: { goggles: 1 } },
+    { name: 'Gold-trimmed saddle', what: 'Riders pay for style: fares and tips +30%.', cost: 3000, sets: { gild: 1 } },
   ] },
   { id: 'home', name: 'Home', icon: '🏠', tiers: [
     { name: 'A proper nest', what: 'A real nest and the Pelican Air sign.', cost: 100, sets: { nest: 1 } },
@@ -52,7 +52,6 @@ export function blocker(j: PelicanJourney, tr: Track, i: number): string | null 
   if (tr.id === 'crew' && i === 0 && !((j.builds.crewnests ?? 0) >= 1)) return 'Build crew nests first';
   if (trustLevel(j.trust) < i + 1) return `Needs trust: ${TRUST_LEVELS[i].name}`;
   for (const [k, n] of Object.entries(t.mats ?? {})) if (count(j.items, k) < n) return `Needs ${n} ${k}`;
-  if (j.coins < t.cost) return null; // shown as a disabled price, not a lock
   return null;
 }
 export const canBuy = (j: PelicanJourney, tr: Track, i: number) => !owned(j, tr.tiers[i]) && !blocker(j, tr, i) && j.coins >= tr.tiers[i].cost;

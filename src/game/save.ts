@@ -85,14 +85,35 @@ async function idbSet(key: string, value: unknown) {
   });
 }
 
+/** Saves from before the upgrade grid bought wings, lungs and pouch separately.
+ *  Map them onto Body tiers in order and refund what no longer counts. */
+function toTracks(j: PelicanJourney) {
+  const u = j.upgrades;
+  const sum = (a: number[], n: number) => a.slice(0, n).reduce((x, y) => x + y, 0);
+  const spent = sum([150, 400, 900], u.wings) + sum([120, 350, 800], u.lungs) + sum([200, 500], u.pouch);
+  const body: Array<[number, Partial<PelicanJourney['upgrades']>]> = [[150, { wings: 1 }], [350, { lungs: 1 }], [900, { pouch: 1, wings: 2 }], [2000, { lungs: 2, wings: 3 }], [4500, { pouch: 2, lungs: 3 }]];
+  const next = { wings: 0, lungs: 0, pouch: 0 } as any;
+  let cost = 0;
+  for (const [c, sets] of body) {
+    if (!Object.entries(sets).every(([k, v]) => (u as any)[k] >= (v as number))) break;
+    Object.assign(next, Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, Math.max(next[k], v as number)])));
+    cost += c;
+  }
+  u.wings = next.wings; u.lungs = next.lungs; u.pouch = next.pouch;
+  if (spent > cost) j.coins += spent - cost;
+  if (u.lamp >= 1) u.saddle = 1; // the headlamp now sits after the saddle: a gift
+}
+
 /** Upgrade older save shapes in place. */
 function migrate(root: any): SaveRoot {
   if (!root || typeof root !== 'object' || !Array.isArray(root.cities)) return empty();
   for (const c of root.cities) {
     const p = c.journeys?.pelican;
     if (p) {
+      const old = p.upgrades && p.upgrades.saddle === undefined;
       const d = newPelican(p.name ?? 'Pelican');
       c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) }, story: { ...(p.story ?? {}) }, items: { ...(p.items ?? {}) }, builds: { ...(p.builds ?? {}) }, crew: [...(p.crew ?? [])] };
+      if (old) toTracks(c.journeys.pelican);
     }
   }
   root.version = 1;

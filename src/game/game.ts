@@ -17,7 +17,7 @@ import { Story, CHAPTERS } from './story';
 import { Finds } from './finds';
 import { ITEMS, BUILDS, WHERE, rollFind, count, add, ORDERS } from './items';
 import { TRACKS, owned, nextTier, blocker, canBuy, anyAffordable } from './tracks';
-import { CrewFlyers, ROUTES, TRAITS, TROUBLES, candidate, hourly, crewCap, stars, type Trouble } from './crew';
+import { CrewFlyers, ROUTES, TRAITS, TROUBLES, candidate, hourly, crewCap, stars, routeMood, routeOk, type Trouble } from './crew';
 import { makeCritter, type Critter } from './critters';
 import { HUD } from '../ui/hud';
 import { titleScreen, chooseScreen, nameScreen, pauseScreen, listScreen, esc, type Screen } from '../ui/screens';
@@ -209,7 +209,7 @@ export class Game {
       isNight: () => this.isNight(),
       boardOpen: () => (this.j?.story.c2 ?? 0) >= 4,
       nightMul: () => ((this.j?.upgrades.lamp ?? 0) >= 1 ? 1.75 : 1.25),
-      payMul: () => ((this.j?.upgrades.gild ?? 0) >= 1 ? 1.2 : 1),
+      payMul: () => ((this.j?.upgrades.gild ?? 0) >= 1 ? 1.3 : 1),
       tipMul: () => ((this.j?.upgrades.saddle ?? 0) >= 1 ? 1.25 : 1),
       cargo: () => (this.j?.upgrades.harness ?? 0) >= 1,
     });
@@ -234,6 +234,7 @@ export class Game {
     const spotIds = ['old pier', 'main pier end', 'piling 2', 'piling 3', 'roof -40', 'roof -5', 'roof 7', 'roof 21', 'roof 38', 'fountain', 'bakery roof', 'cafe roof', 'north roof', 'clock tower'];
     this.crewFly?.dispose();
     this.crewFly = new CrewFlyers(this.d.scene, () => this.d.makePelican());
+    if ((this.j.upgrades.crewT ?? 0) >= 1) this.crewFly.prewarm(Math.min(3, Math.max(1, this.j.crew.length)));
     this.crewFly.sync(this.j.crew);
     this.trouble = null; this.lastHour = -1; this.crewEarned = 0;
     this.treeCD = {};
@@ -318,6 +319,7 @@ export class Game {
       this.story?.poke();
       this.audio.play('levelup');
       this.hud.banner(t.name, `${tr.name} · tier ${i + 1}`);
+      if (tr.id === 'crew' && i === 0) this.crewFly?.prewarm(1);
       this.refreshHud();
       this.save();
       render();
@@ -329,7 +331,8 @@ export class Game {
   // ------------------------------------------------------------------ crew
   private crewCandidates() {
     const j = this.j!, day = j.story.crewDay ?? 0;
-    return [0, 1, 2].map((i) => candidate(day * 7 + i + 1)).filter((c) => !j.crew.some((x) => x.id === c.id));
+    j.story.seed ??= 1 + Math.floor(Math.random() * 9000);
+    return [0, 1, 2].map((i) => candidate(j.story.seed * 31 + day * 7 + i + 1)).filter((c, i, a) => !j.crew.some((x) => x.id === c.id || x.name === c.name) && a.findIndex((y) => y.name === c.name) === i);
   }
   private openCrew() {
     const s = this.screens.crew;
@@ -340,16 +343,16 @@ export class Game {
       const member = (c: typeof j.crew[0]) => {
         const rt = ROUTES.find((r) => r.id === c.route);
         return `<div class="crewc"><div class="top"><b>${esc(c.name)}</b><span class="mood">${c.happy > 66 ? '😊' : c.happy > 33 ? '😐' : '😠'} ${Math.round(c.happy)}</span></div>
-          <small>Speed ${stars(c.speed)} · Care ${stars(c.care)} · Stamina ${stars(c.stamina)}</small>
+          <div class="stats"><small>Speed</small><span>${stars(c.speed)}</span><small>Care</small><span>${stars(c.care)}</span><small>Stamina</small><span>${stars(c.stamina)}</span></div>
           <small><b>${esc(c.trait)}</b>: ${esc(TRAITS[c.trait])} · wage ${c.wage}/day</small>
-          <div class="seg">${['', ...routes.map((r) => r.id)].map((id) => `<button type="button" data-route="${c.id}:${id}" class="${c.route === id ? 'on' : ''}">${id ? ROUTES.find((r) => r.id === id)!.name : 'Rest'}</button>`).join('')}</div>
+          <div class="seg">${['', ...routes.map((r) => r.id)].map((id) => `<button type="button" data-route="${c.id}:${id}" class="${c.route === id ? 'on' : ''}" ${id && !routeOk(c, id, tier) ? 'disabled' : ''}>${id ? ROUTES.find((r) => r.id === id)!.name : 'Rest'}</button>`).join('')}</div>
           <small>${rt ? `Earning about ${Math.round(hourly(c, tier, hour))} Coins an hour` : 'Resting at the village'}</small>
           <button type="button" class="ghost" data-fire="${c.id}">Let go</button></div>`;
       };
       const cands = this.crewCandidates();
       s.q('.body').innerHTML = `
         <p class="owner">Pelicans looking for work pin their names on Mags's board. Crew fly routes and earn while you fly. Wages are paid at dawn: pay late and they sulk, then quit.</p>
-        <p class="fine">Crew ${j.crew.length}/${cap}${cap < 12 ? ' · more room with Home upgrades' : ''}</p>
+        <p class="fine">Crew ${j.crew.length}/${cap}${cap < 12 ? ' · more room with Home upgrades' : ''}. Old Town needs 2★ stamina, Downtown 3★. Long routes pay more but tire pilots out.</p>
         ${j.crew.map(member).join('') || '<p class="fine">No crew yet.</p>'}
         <h3>Looking for work</h3>
         ${cands.map((c) => `<div class="up"><div><b>${esc(c.name)}</b><span>Spd ${c.speed} · Care ${c.care} · Sta ${c.stamina} · ${esc(c.trait)}</span><span>Wage ${c.wage}/day · sign-on ${c.wage * 2}</span></div><button type="button" data-hire="${c.id}" ${j.crew.length >= cap || j.coins < c.wage * 2 ? 'disabled' : ''}>${c.wage * 2}</button></div>`).join('') || '<p class="fine">Nobody new today. Check again tomorrow.</p>'}`;
@@ -362,12 +365,13 @@ export class Game {
         if (!c || j.crew.length >= crewCap(j) || j.coins < c.wage * 2) return;
         j.coins -= c.wage * 2;
         c.route = 'harbour';
+        c.fresh = true;
         j.crew.push(c);
         this.hud.toast(`${c.name} joins Pelican Air!`);
         this.audio.play('levelup');
       }
       const r = el.closest('button[data-route]') as HTMLButtonElement | null;
-      if (r) { const [id, rt] = r.dataset.route!.split(':'); const c = j.crew.find((x) => x.id === id); if (c) c.route = rt; this.audio.play('ui'); }
+      if (r) { const [id, rt] = r.dataset.route!.split(':'); const c = j.crew.find((x) => x.id === id); if (c && (!rt || routeOk(c, rt, j.upgrades.crewT ?? 0))) c.route = rt; this.audio.play('ui'); }
       const f = el.closest('button[data-fire]') as HTMLButtonElement | null;
       if (f) { j.crew = j.crew.filter((x) => x.id !== f.dataset.fire); if (this.trouble?.crew === f.dataset.fire) this.trouble = null; }
       if (h || r || f) { this.crewFly?.sync(j.crew); this.refreshHud(); this.save(); render(); }
@@ -378,53 +382,61 @@ export class Game {
     this.swap('crew');
   }
 
-  /** Once per game hour: crew earnings; at dawn wages; now and then, trouble. */
+  /** Once per game hour: crew earnings; at dawn wages; now and then, trouble.
+   *  Catches up on every hour that passed (menus keep the clock running). */
   private crewTick() {
     const j = this.j!, h = Math.floor(this.d.getHour());
     if (this.lastHour < 0) { this.lastHour = h; return; }
     if (h === this.lastHour) return;
+    const steps = Math.min(24, (h - this.lastHour + 24) % 24);
+    for (let k = 1; k <= steps; k++) this.crewHour((this.lastHour + k) % 24, k === steps);
     this.lastHour = h;
-    if (!j.crew.length) return;
-    const tier = j.upgrades.crewT ?? 0;
-    let earned = 0;
-    for (const c of j.crew) earned += hourly(c, tier, h);
-    earned = Math.round(earned);
-    if (earned > 0) { j.coins += earned; j.earnedToday += earned; this.crewEarned += earned; }
-    if (h === 6) {
-      // payday
-      j.story.crewDay = (j.story.crewDay ?? 0) + 1;
-      const wages = j.crew.reduce((a, c) => a + c.wage, 0);
-      if (j.coins >= wages) {
-        j.coins -= wages;
-        for (const c of j.crew) c.happy = Math.min(100, c.happy + 8 + (c.trait === 'Hungry' && j.fish > 0 ? 6 : 0));
-        if (j.crew.some((c) => c.trait === 'Hungry') && j.fish > 0) j.fish--;
-        this.hud.toast(`Payday: ${wages} Coins in wages. Crew earned ${this.crewEarned} since yesterday`);
-      } else {
-        for (const c of j.crew) c.happy -= 30;
-        this.hud.toast(`Couldn't pay wages (${wages} Coins). The crew is grumbling`);
-      }
-      this.crewEarned = 0;
-      const quit = j.crew.filter((c) => c.happy <= 0);
-      if (quit.length) { j.crew = j.crew.filter((c) => c.happy > 0); this.hud.banner(`${quit.map((c) => c.name).join(' and ')} quit`, 'Unpaid wages'); this.crewFly?.sync(j.crew); }
+    if (this.trouble && !j.crew.some((c) => c.id === this.trouble!.crew)) this.trouble = null;
+    this.refreshHud();
+    this.save();
+  }
+
+  private crewHour(h: number, last: boolean) {
+    const j = this.j!, tier = j.upgrades.crewT ?? 0;
+    for (const c of j.crew) {
+      const e = hourly(c, tier, h);
+      if (e > 0) { j.coins += Math.round(e); j.earnedToday += Math.round(e); this.crewEarned += Math.round(e); }
+      if (c.route) c.happy = Math.max(1, Math.min(100, c.happy + routeMood(c.route)));
     }
-    // trouble: a rescue mini-mission, rarer with the dispatch whistle
-    const flying = j.crew.filter((c) => c.route);
-    if (!this.trouble && flying.length && Math.random() < (tier >= 3 ? 0.05 : 0.1)) {
+    if (h === 6) {
+      // payday: crew are paid in hiring order until the money runs out
+      j.story.crewDay = (j.story.crewDay ?? 0) + 1;
+      if (j.crew.length) {
+        let paid = 0, short = 0;
+        for (const c of j.crew) {
+          if (c.fresh) { c.fresh = false; continue; } // hired since the last dawn: the sign-on fee covers it
+          if (j.coins >= c.wage) { j.coins -= c.wage; paid += c.wage; c.happy = Math.min(100, c.happy + 8); }
+          else { c.happy -= 30; short++; }
+          if (c.trait === 'Hungry') { if (j.fish > 0) { j.fish--; c.happy = Math.min(100, c.happy + 6); } else c.happy -= 6; }
+        }
+        this.hud.toast(short ? `Payday: ${short} of your crew went unpaid. They're grumbling` : `Payday: ${paid} Coins in wages. Crew earned ${this.crewEarned} since yesterday`);
+        this.crewEarned = 0;
+        const quit = j.crew.filter((c) => c.happy <= 0);
+        if (quit.length) { j.crew = j.crew.filter((c) => c.happy > 0); this.hud.banner(`${quit.map((c) => c.name).join(' and ')} quit`, 'Unpaid wages'); this.crewFly?.sync(j.crew); }
+      }
+    }
+    if (this.trouble && h === this.trouble.until % 24) {
+      const c = j.crew.find((x) => x.id === this.trouble!.crew);
+      if (c) { c.happy = Math.max(0, c.happy - 30); this.hud.toast(`Nobody came for ${c.name}. They're upset`); }
+      this.trouble = null;
+    }
+    // trouble: a rescue mini-mission. Longer routes are riskier; Steady pilots never need rescuing
+    const flying = j.crew.filter((c) => c.route && c.trait !== 'Steady');
+    if (last && !this.trouble && flying.length) {
       const c = flying[Math.floor(Math.random() * flying.length)];
+      const risk = (c.route === 'downtown' ? 0.16 : c.route === 'oldtown' ? 0.11 : 0.07) * (tier >= 3 ? 0.5 : 1);
       const T = TROUBLES[Math.floor(Math.random() * TROUBLES.length)];
-      if (this.d.harbor.places[T.place]) {
+      if (Math.random() < risk && this.d.harbor.places[T.place]) {
         this.trouble = { crew: c.id, place: T.place, text: T.text(c.name), until: h + 3 };
         this.hud.banner('Crew in trouble', T.text(c.name));
         this.audio.play('scared');
       }
     }
-    if (this.trouble && (h - this.trouble.until + 24) % 24 < 12 && h === this.trouble.until % 24) {
-      const c = j.crew.find((x) => x.id === this.trouble!.crew);
-      if (c) { c.happy = Math.max(0, c.happy - 30); this.hud.toast(`Nobody came for ${c.name}. They're upset`); }
-      this.trouble = null;
-    }
-    this.refreshHud();
-    this.save();
   }
 
   /** Perch at the trouble spot to sort it out. */

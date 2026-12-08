@@ -8,7 +8,12 @@ export const ATLAS_COLS = 4; // primary, secondary, covert, body/tail
 
 const W = 128, H = 512;
 
+let shared: CanvasTexture | null = null;
+/** One shared atlas for every pelican (the player and crew). */
 export function makeFeatherAtlas(): CanvasTexture {
+  return (shared ??= bakeFeatherAtlas());
+}
+function bakeFeatherAtlas(): CanvasTexture {
   const c = document.createElement('canvas');
   c.width = W * ATLAS_COLS; c.height = H;
   const k = c.getContext('2d')!;

@@ -4,7 +4,7 @@
 import {
   Group, Mesh, BoxGeometry, CylinderGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, Vector3, TorusGeometry, ConeGeometry, PointLight, PlaneGeometry, DoubleSide, Shape, ShapeGeometry, Vector2, CatmullRomCurve3, TubeGeometry,
 } from 'three/webgpu';
-import { texture, vec3, mix, step, fract, uv } from 'three/tsl';
+import { texture, vec3, mix, step, fract, uv, positionLocal, sin, time } from 'three/tsl';
 import { makePBR, Tex } from '../render/materials';
 import { DECK_Y, QUAY_Z, type Harbor, type Solid } from './harbor';
 
@@ -288,6 +288,18 @@ export class Village {
       const fr = new Mesh(new BoxGeometry(0.8, 0.9, 0.06), trim); fr.position.set(wx, floorY + h * 0.55, side * (d / 2 + 0.02)); g.add(fr);
       const gl = new Mesh(new BoxGeometry(0.66, 0.76, 0.07), glass); gl.position.set(wx, floorY + h * 0.55, side * (d / 2 + 0.025)); g.add(gl);
     }
+    // door with frame and a step, corner boards, a fascia board and a vent pipe
+    const doorM = new MeshStandardNodeMaterial({ color: 0x2f4a5c, roughness: 0.55 });
+    const door = new Mesh(new BoxGeometry(0.9, 1.95, 0.06), doorM); door.position.set(w * 0.28, floorY + 0.98, d / 2 + 0.03); g.add(door);
+    const doorFrame = new Mesh(new BoxGeometry(1.08, 2.08, 0.05), trim); doorFrame.position.set(w * 0.28, floorY + 1.04, d / 2 + 0.015); g.add(doorFrame);
+    const knob = new Mesh(new BoxGeometry(0.05, 0.05, 0.05), new MeshStandardNodeMaterial({ color: 0xc89b3c, roughness: 0.3, metalness: 1 })); knob.position.set(w * 0.28 - 0.32, floorY + 1.0, d / 2 + 0.08); g.add(knob);
+    const stepM = makePBR(Tex.deck(), { repeat: [1, 1], tint: 0xb8a586, porosity: 0.6 });
+    const stp = new Mesh(new BoxGeometry(1.3, 0.12, 0.5), stepM); stp.position.set(w * 0.28, floorY - 0.02, d / 2 + 0.3); g.add(stp);
+    for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const cb = new Mesh(new BoxGeometry(0.12, h, 0.12), trim); cb.position.set(cx * (w / 2), floorY + h / 2, cz * (d / 2)); g.add(cb); }
+    for (const sd of [-1, 1]) { const fas = new Mesh(new BoxGeometry(w + 0.5, 0.16, 0.05), trim); fas.position.set(0, floorY + h - 0.06, sd * (d / 2 + 0.3)); g.add(fas); }
+    const vent = new Mesh(new CylinderGeometry(0.07, 0.07, 0.9, 10), new MeshStandardNodeMaterial({ color: 0x3a3632, roughness: 0.45, metalness: 0.7 })); vent.position.set(-w * 0.3, floorY + h + rise * 0.6, -d * 0.15); g.add(vent);
+    // grime where the walls meet the deck
+    const grime = new Mesh(new BoxGeometry(w + 0.02, 0.35, d + 0.02), new MeshStandardNodeMaterial({ color: 0x2c2a26, roughness: 1, transparent: true, opacity: 0.35 })); grime.position.y = floorY + 0.17; g.add(grime);
     const c = document.createElement('canvas'); c.width = 512; c.height = 96;
     const k = c.getContext('2d')!;
     k.fillStyle = '#1d3a4f'; k.fillRect(0, 0, 512, 96);
@@ -348,10 +360,10 @@ export class Village {
     fk.fillStyle = '#1d3a4f'; fk.beginPath(); fk.arc(128, 80, 34, 0, 7); fk.fill();
     const ft = new CanvasTexture(flagC); ft.colorSpace = SRGBColorSpace;
     const fm = new MeshStandardNodeMaterial({ roughness: 0.8, side: DoubleSide }); fm.colorNode = texture(ft).rgb;
-    const flag = new Mesh(new PlaneGeometry(1.3, 0.8, 8, 1), fm);
-    const fp = flag.geometry.attributes.position;
-    for (let i = 0; i < fp.count; i++) fp.setZ(i, Math.sin((fp.getX(i) + 0.65) * 4) * 0.08 * (fp.getX(i) + 0.65));
-    flag.geometry.computeVertexNormals();
+    const flag = new Mesh(new PlaneGeometry(1.3, 0.8, 12, 2), fm);
+    // waves in the wind: travelling ripple that grows toward the free edge
+    const fx = positionLocal.x.add(0.65);
+    fm.positionNode = positionLocal.add(vec3(0, sin(time.mul(2.1).add(fx.mul(6))).mul(0.03).mul(fx), sin(time.mul(3.3).sub(fx.mul(5))).mul(0.11).mul(fx)));
     flag.position.set(x - 2.6 - 0.66, floor + 5.5, z + 2.1);
     g.add(flag);
     // windsock on the launch deck
@@ -359,7 +371,8 @@ export class Village {
     const sockPole = new Mesh(new CylinderGeometry(0.03, 0.035, 2.4, 6), pole.material); sockPole.position.set(25.6, DECK_Y + 2.5, dz + 1.4); g.add(sockPole);
     const sockM = new MeshStandardNodeMaterial({ roughness: 0.8, side: DoubleSide });
     sockM.colorNode = mix(vec3(0.85, 0.25, 0.08), vec3(0.95, 0.93, 0.88), step(0.5, fract(uv().y.mul(2.5))));
-    const sock = new Mesh(new CylinderGeometry(0.16, 0.07, 0.9, 12, 1, true), sockM);
+    sockM.positionNode = positionLocal.add(vec3(0, 0, sin(time.mul(2.6).add(positionLocal.y.mul(5))).mul(0.06).mul(positionLocal.y.negate().add(0.45))));
+    const sock = new Mesh(new CylinderGeometry(0.16, 0.07, 0.9, 12, 4, true), sockM);
     sock.rotation.z = Math.PI / 2 + 0.25; sock.position.set(25.6 - 0.5, DECK_Y + 3.55, dz + 1.4); g.add(sock);
     g.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     this.tiers[5].add(g);

@@ -11,6 +11,8 @@ export interface CrewMember {
   trait: string; wage: number; happy: number;  // happy 0..100
   route: string;                               // ROUTES id or '' (resting)
   variant: number;
+  /** Hired since the last dawn: no wage due yet. */
+  fresh?: boolean;
 }
 
 export interface Route { id: string; name: string; base: number; minChapter: number; center: Vector3; radius: number; alt: number }
@@ -21,19 +23,23 @@ export const ROUTES: Route[] = [
 ];
 
 export const TRAITS: Record<string, string> = {
-  Steady: 'Never drops anyone. Slow but sure.',
-  Showoff: 'Loops for the thrill-seekers. Big tips, the odd complaint.',
+  Steady: 'Slow but sure. Never needs rescuing.',
+  Showoff: 'Loops for the thrill-seekers. Earns a bit more.',
   Early: 'Up before dawn. Earns a little more in the morning.',
   Chatty: 'Passengers love her stories. Happier on long routes.',
   Thrifty: 'Asks for a smaller wage.',
-  Hungry: 'Works hard, but grumpy without fish.',
+  Hungry: 'Eats a fish at payday. Grumpy if there is none.',
 };
 
 const NAMES = ['Gus', 'Marlow', 'Pearl', 'Hector', 'Wren', 'Biddy', 'Ozzie', 'Juniper', 'Barnaby', 'Fern', 'Captain Lou', 'Tilly', 'Rufus', 'Mabel', 'Sprat', 'Dot'];
 const TRAIT_IDS = Object.keys(TRAITS);
 
 /** Crew upgrades on the Crew track (tier -> effect). */
-export const crewMul = (tier: number) => (tier >= 2 ? 1.2 : 1) * (tier >= 3 ? 1.2 : 1) * (tier >= 5 ? 1.5 : 1);
+export const crewMul = (tier: number) => [1, 1, 1.15, 1.3, 1.3, 1.6][tier] ?? 1;
+/** Mood drift per game hour on a route: the harbour is easy, Downtown wears pilots out. */
+export const routeMood = (route: string) => (route === 'downtown' ? -1.2 : route === 'oldtown' ? -0.5 : 0.5);
+/** Long routes need stamina (Flight school counts one star higher). */
+export const routeOk = (c: CrewMember, route: string, tier: number) => Math.min(5, c.stamina + (tier >= 4 ? 1 : 0)) >= (route === 'downtown' ? 3 : route === 'oldtown' ? 2 : 1);
 export const crewCap = (j: PelicanJourney) => ((j.builds.crewnests ?? 0) < 1 ? 0 : j.upgrades.nest >= 5 ? 12 : j.upgrades.nest >= 4 ? 6 : 3);
 
 export function candidate(seed: number): CrewMember {
@@ -41,9 +47,13 @@ export function candidate(seed: number): CrewMember {
   const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
   const speed = 1 + Math.floor(r() * 5), care = 1 + Math.floor(r() * 5), stamina = 1 + Math.floor(r() * 5);
   const trait = TRAIT_IDS[Math.floor(r() * TRAIT_IDS.length)];
-  const stars = speed + care + stamina;
-  const wage = Math.round((40 + stars * 9) * (trait === 'Thrifty' ? 0.75 : 1));
-  return { id: `c${seed}`, name: NAMES[Math.floor(r() * NAMES.length)], speed, care, stamina, trait, wage, happy: 70, route: '', variant: Math.floor(r() * 3) };
+  const c: CrewMember = { id: `c${seed}`, name: NAMES[Math.floor(r() * NAMES.length)], speed, care, stamina, trait, wage: 0, happy: 70, route: 'harbour', variant: Math.floor(r() * 3) };
+  // wage follows what they'd earn on the harbour route, so better pilots cost more
+  let day = 0;
+  for (let h = 0; h < 24; h++) day += hourly(c, 0, h);
+  c.wage = Math.round(day * 0.55 * (trait === 'Thrifty' ? 0.75 : 1));
+  c.route = '';
+  return c;
 }
 
 /** Coins one crew member earns in one game hour on their route. */
@@ -74,14 +84,17 @@ export const TROUBLES: Array<{ place: string; text: (n: string) => string; fix: 
 
 /** Crew pilots flying their routes: up to three birds in the sky, for life and as a reward. */
 export class CrewFlyers {
-  private birds: Array<{ p: Pelican; g: Group; ang: number; id: string; flapT: number }> = [];
+  private birds: Array<{ p: Pelican; g: Group; ang: number; id: string; flapT: number; yaw?: number; roll?: number }> = [];
   constructor(private scene: Scene, private make: () => Pelican) {}
 
   sync(crew: CrewMember[]) {
     const flying = crew.filter((c) => c.route).slice(0, 3);
-    for (const b of [...this.birds]) if (!flying.some((c) => c.id === b.id)) { this.scene.remove(b.g); this.birds = this.birds.filter((x) => x !== b); }
+    for (const b of [...this.birds]) if (!flying.some((c) => c.id === b.id)) { b.g.visible = false; b.id = ''; }
     for (const c of flying) {
       if (this.birds.some((b) => b.id === c.id)) continue;
+      // reuse a hidden bird before building a new one
+      const free = this.birds.find((b) => !b.id);
+      if (free) { free.id = c.id; free.g.visible = true; free.p.setLook(c.variant, c.variant === 2 ? 'bandana' : 'band'); continue; }
       const p = this.make();
       p.setLook(c.variant, c.variant === 2 ? 'bandana' : 'band');
       const g = new Group();
@@ -94,6 +107,7 @@ export class CrewFlyers {
 
   update(dt: number, crew: CrewMember[]) {
     for (const b of this.birds) {
+      if (!b.id) continue;
       const c = crew.find((x) => x.id === b.id);
       const rt = ROUTES.find((x) => x.id === c?.route);
       if (!c || !rt) continue;
@@ -106,12 +120,23 @@ export class CrewFlyers {
       const prev = b.g.position.clone();
       b.g.position.set(x, y, z);
       const v = b.g.position.clone().sub(prev);
-      if (v.lengthSq() > 1e-6) b.g.rotation.set(-v.y * 0.4, Math.atan2(v.x, v.z), 0.35);
+      if (v.lengthSq() > 1e-6 && dt > 0) {
+        const yaw = Math.atan2(v.x, v.z);
+        let dy = yaw - (b.yaw ?? yaw); dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        b.yaw = yaw;
+        b.roll = (b.roll ?? 0) + (Math.max(-0.7, Math.min(0.7, -(dy / dt) * 1.4)) - (b.roll ?? 0)) * Math.min(1, dt * 2);
+        b.g.rotation.set(-Math.atan2(v.y, Math.hypot(v.x, v.z)), yaw, b.roll, 'YXZ');
+      }
       b.flapT += dt;
-      const cyc = b.flapT % 5, amt = cyc < 1.6 ? Math.sin((cyc / 1.6) * Math.PI) : 0;
+      // flap on the climbs, glide on the descents
+      const climbing = v.y > 0;
+      const cyc = b.flapT % 4, amt = climbing ? (cyc < 2 ? Math.sin((cyc / 2) * Math.PI) : 0.15) : 0;
       b.p.updateFlight(dt, { fold: 0, flap: Math.sin(b.flapT * 9) * amt, legs: 0, pouch: 0.2, lookYaw: 0 });
     }
   }
 
-  dispose() { for (const b of this.birds) this.scene.remove(b.g); this.birds = []; }
+  /** Build hidden birds ahead of time so hiring doesn't stall. */
+  prewarm(n: number) { while (this.birds.length < n) { const p = this.make(); const g = new Group(); g.add(p.root); g.visible = false; this.scene.add(g); this.birds.push({ p, g, ang: Math.random() * 6.28, id: '', flapT: Math.random() * 4 }); } }
+
+  dispose() { for (const b of this.birds) { this.scene.remove(b.g); b.p.dispose(); } this.birds = []; }
 }
