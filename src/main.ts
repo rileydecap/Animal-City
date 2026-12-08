@@ -13,6 +13,7 @@ import { Pipeline } from './render/pipeline';
 import { prebake } from './render/materials';
 import { uWetness, uRain, uFog, uDaylight, uSunDir, uSunColor, uFogColor } from './render/uniforms';
 import { Harbor } from './world/harbor';
+import { OldTown } from './world/oldtown';
 import { Pelican } from './animals/pelican/model';
 import { buildShowcaseUI } from './ui/showcase';
 import { Game } from './game/game';
@@ -47,6 +48,8 @@ async function boot() {
   installFog(scene);
   const harbor = new Harbor(preset);
   scene.add(harbor.root);
+  const oldTown = new OldTown(harbor);
+  scene.add(oldTown.root);
   const water = new Water(preset);
   scene.add(water.mesh);
   const rain = new Rain(preset.rainDrops);
@@ -177,6 +180,7 @@ async function boot() {
     water.update(camera.position, env.rain);
     rain.update(camera.position, env.rain);
     harbor.update(t, (x, z, tt) => water.heightAt(x, z, tt), 1 - env.daylight);
+    oldTown.update(env.hour);
 
     // Exposure: open up at night and in heavy fog, like a camera would.
     const targetExp = MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
@@ -220,7 +224,7 @@ async function boot() {
     env, useShot, applyPreset, camera, controls, renderer, game: G,
     setHour: (h: number) => { env.hour = h; env.settle(); sky.bakeEnvironment(); },
     setWeather: (w: Weather) => { env.weather = w; env.settle(); sky.bakeEnvironment(); },
-    ready: true, scene, sky, water, harbor, pelican, pipeline, backend: isWebGPU ? 'webgpu' : 'webgl2', preset: () => preset.name,
+    ready: true, scene, sky, water, harbor, oldTown, pelican, pipeline, backend: isWebGPU ? 'webgpu' : 'webgl2', preset: () => preset.name,
   };
 }
 

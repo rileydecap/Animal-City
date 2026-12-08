@@ -86,6 +86,45 @@ export class Village {
     this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
+  private board: any = null;
+  /** The Pelican Air booking board (chapter 2 reward), on the old pier by the nest. */
+  setBoard(on: boolean) {
+    if (on && !this.board) {
+      const g = new Group();
+      const wood = makePBR(Tex.deck(), { repeat: [1, 1], tint: 0xb8a586, porosity: 0.6 });
+      const c = document.createElement('canvas'); c.width = 512; c.height = 400;
+      const k = c.getContext('2d')!;
+      k.fillStyle = '#3b2c1f'; k.fillRect(0, 0, 512, 400);
+      k.fillStyle = '#c4581d'; k.fillRect(0, 0, 512, 64);
+      k.fillStyle = '#f3e7cc'; k.font = 'bold 40px Georgia, serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
+      k.fillText('PELICAN AIR · BOOKINGS', 256, 34);
+      const notes = [['#f6efd9', 'Old pier → Marigold', 40, 90], ['#efe6a8', 'Café → Main pier', 270, 96], ['#e9d8f0', 'Fountain → Fish mkt', 46, 230], ['#d9ecf0', 'Green roof (Tues)', 276, 236]];
+      for (const [bg, txt, x, y] of notes) {
+        k.save(); k.translate(+x + 98, +y + 60); k.rotate((Math.random() - 0.5) * 0.12);
+        k.fillStyle = bg as string; k.fillRect(-98, -60, 196, 120);
+        k.fillStyle = '#c0392b'; k.beginPath(); k.arc(0, -48, 6, 0, 7); k.fill();
+        k.fillStyle = '#2a2a2a'; k.font = '22px Georgia, serif'; k.fillText(txt as string, 0, 4);
+        k.restore();
+      }
+      const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
+      const fm = new MeshStandardNodeMaterial({ roughness: 0.8 });
+      fm.colorNode = texture(t).rgb;
+      const face = new Mesh(new BoxGeometry(1.6, 1.25, 0.06), [wood, wood, wood, wood, fm, wood]);
+      face.position.y = 1.55;
+      g.add(face);
+      const roof = new Mesh(new BoxGeometry(1.85, 0.08, 0.4), wood);
+      roof.position.set(0, 2.25, 0.08); roof.rotation.x = 0.25;
+      g.add(roof);
+      for (const x of [-0.75, 0.75]) { const p = new Mesh(new CylinderGeometry(0.05, 0.06, 2.3, 8), wood); p.position.set(x, 1.15, -0.05); g.add(p); }
+      g.position.set(this.home.x - 1.6, DECK_Y + 0.04, this.home.z + 5.5);
+      g.rotation.y = Math.PI / 2 + 0.35;
+      g.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.root.add(g);
+      this.board = g;
+    }
+    if (this.board) this.board.visible = on;
+  }
+
   setTier(n: number) {
     this.tiers.forEach((g, i) => (g.visible = i > 0 && i <= n));
     const has = this.harbor.solids.includes(this.deckSolid);

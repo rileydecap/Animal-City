@@ -19,6 +19,12 @@ const NAMES: Record<string, [string, string]> = {
   'roof 7': ['the green house roof', 'Green roof'],
   'roof 21': ['the warehouse roof', 'Warehouse'],
   'roof 38': ['the end house roof', 'End roof'],
+  'clock tower': ['the clock tower balcony in Old Town', 'Clock tower'],
+  'cafe': ['the café terrace in Old Town', 'Café'],
+  'fountain': ['the fountain in Old Town square', 'Fountain'],
+  'bakery roof': ['the bakery roof in Old Town', 'Bakery roof'],
+  'cafe roof': ['the café roof in Old Town', 'Café roof'],
+  'north roof': ['the rooftops by the clock tower', 'North roofs'],
 };
 
 export function buildPlaces(h: Harbor): Place[] {

@@ -16,6 +16,8 @@ export interface PelicanJourney {
   tutorial: number;           // first-ride tutorial step (99 = done)
   playtime: number;           // seconds
   chapter: number;
+  /** Story progress flags and step counters (e.g. c2 = chapter 2 step, oldtown = visited). */
+  story: Record<string, number>;
 }
 
 export interface City {
@@ -34,7 +36,7 @@ export function newPelican(name: string, variant = 0, accessory: PelicanJourney[
   return {
     name, look: { variant, accessory }, coins: 0, earnedToday: 0, trust: 0,
     upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0 },
-    regulars: {}, deliveries: 0, fish: 0, tutorial: 0, playtime: 0, chapter: 1,
+    regulars: {}, deliveries: 0, fish: 0, tutorial: 0, playtime: 0, chapter: 1, story: {},
   };
 }
 
@@ -80,7 +82,7 @@ function migrate(root: any): SaveRoot {
     const p = c.journeys?.pelican;
     if (p) {
       const d = newPelican(p.name ?? 'Pelican');
-      c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) } };
+      c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) }, story: { ...(p.story ?? {}) } };
     }
   }
   root.version = 1;

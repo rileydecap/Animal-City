@@ -2,6 +2,7 @@
 // swings wide in turns and drops low when perched. Never goes under the water.
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three/webgpu';
 import type { Flight } from './flight';
+import { solidTop, type Solid } from '../world/harbor';
 
 export class ChaseCam {
   private pos = new Vector3();
@@ -13,7 +14,14 @@ export class ChaseCam {
   /** Seconds of a close, low 'moment' shot (deliveries). */
   closeUp = 0;
 
-  constructor(private camera: PerspectiveCamera, private waterHeight: (x: number, z: number) => number) {}
+  constructor(private camera: PerspectiveCamera, private waterHeight: (x: number, z: number) => number, private solids: Solid[] = []) {}
+
+  private inside(p: Vector3) {
+    for (const s of this.solids) {
+      if (p.x > s.min.x - 0.25 && p.x < s.max.x + 0.25 && p.z > s.min.z - 0.25 && p.z < s.max.z + 0.25 && p.y > s.min.y - 0.25 && p.y < solidTop(s, p.x) + 0.25) return true;
+    }
+    return false;
+  }
 
   snap() { this.init = false; }
 
@@ -36,6 +44,13 @@ export class ChaseCam {
     const want = f.pos.clone().addScaledVector(back, dist * (1 - cu * 0.4)).add(new Vector3(0, height * (1 - cu * 0.5), 0));
     const wh = this.waterHeight(want.x, want.z);
     want.y = Math.max(want.y, wh + 0.6);
+    // don't put the lens inside a wall: pull in along the line to the bird until clear
+    const eye = f.pos.clone().add(new Vector3(0, 0.35, 0));
+    const step = want.clone().sub(eye);
+    for (let i = 1; i <= 14; i++) {
+      const p = eye.clone().addScaledVector(step, i / 14);
+      if (this.inside(p)) { want.copy(eye).addScaledVector(step, Math.max(0.12, (i - 1.5) / 14)); want.y += 0.4 * (1 - (i - 1) / 14); this.pos.lerp(want, 0.5); break; }
+    }
 
     // look a little ahead of the bird so you see where you're going
     const ahead = f.pos.clone().addScaledVector(f.forward, perched ? 1.5 : 1.6 + sp * 0.07).add(new Vector3(0, perched ? 0.35 : 0.2, 0));

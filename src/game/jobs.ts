@@ -55,6 +55,15 @@ export const REGULARS: PassengerDef[] = [
       bump: ['RIBBIT. That means "careful".'], thanks: ["Not bad, bird. I'll tell the market you're alright.", 'Keep the change. Actually no, I want the change.'], refuse: ['Busy. Ask me later.'],
     },
   },
+  {
+    id: 'clementine', name: 'Clementine', kind: 'squirrel', regular: true, likesThrills: true, tipMul: 1.2, tipNote: 'and a croissant', unlock: 2, route: ['cafe', 'main pier end'],
+    lines: {
+      ask: ['Morning! Clementine, I make the coffee at the Harbour Light. Can you get me to the pier before the ferry?'],
+      pick: ['Ooh, roomy. Do you do loyalty cards?', 'Mind the tail!'],
+      scared: [], thrill: ['Wheee! Better than a double espresso!', 'Again! Do the swoop!'],
+      bump: COMMON.bump, thanks: ['Here, a croissant. Still warm. Mostly.', 'See you tomorrow, flyer!'], refuse: ['Shift starts soon, sorry!'],
+    },
+  },
 ];
 
 const RANDOMS: Array<Omit<PassengerDef, 'id' | 'route' | 'unlock' | 'regular'>> = [
@@ -90,6 +99,8 @@ export class Jobs {
   guidance = true;
   private timers: number[] = [];
   touch = true;
+  /** Set while the story owns the goal line (race, rival): no idle hints, no new passengers. */
+  quiet = false;
 
   constructor(private scene: Scene, private places: Place[], private j: PelicanJourney, private ui: JobUI) {
     this.destBeacon.setColor(0x7ec8ff);
@@ -218,11 +229,11 @@ export class Jobs {
     for (const job of [...this.jobs]) if (job.state === 'leaving' && job.t > 2.5) this.remove(job);
     this.spawnCD -= dt;
     const maxOpen = lvl >= 2 ? 3 : 2;
-    if (this.spawnCD <= 0 && this.jobs.filter((x) => x.state === 'waiting').length < maxOpen) {
+    if (!this.quiet && this.spawnCD <= 0 && this.jobs.filter((x) => x.state === 'waiting').length < maxOpen) {
       this.spawnNext(f.pos);
       this.spawnCD = lvl >= 2 ? 6 : 10;
     }
-    if (this.j.tutorial >= 99 && !this.current && !label && this.jobs.length && this.t > this.hintUntil) {
+    if (!this.quiet && this.j.tutorial >= 99 && !this.current && !label && this.jobs.length && this.t > this.hintUntil) {
       const nearest = this.jobs.filter((x) => x.state === 'waiting').sort((a, b) => a.from.pos.distanceTo(f.pos) - b.from.pos.distanceTo(f.pos))[0];
       if (nearest) this.ui.goal(`${nearest.def.regular ? nearest.def.name : nearest.def.name.replace(/^A/, 'A')} needs a ride at ${nearest.from.label}`);
     }

@@ -240,3 +240,5 @@ button { touch-action: manipulation; }
 
 .flycoin { position: fixed; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff2c0, #e8b545 55%, #a8741c); box-shadow: 0 1px 3px rgba(0,0,0,0.4); pointer-events: none; }
 @media (max-width: 380px) { .hud-trust { width: 92px; } .hud-compass { width: 40vw; } }
+.journal .obj { margin: 4px 0; font-size: 14px; }
+.journal .obj.done { opacity: 0.6; text-decoration: line-through; }

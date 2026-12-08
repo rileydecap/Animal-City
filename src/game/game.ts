@@ -13,6 +13,7 @@ import { Beacon } from './beacon';
 import { Audio } from './audio';
 import { SaveStore, newPelican, type PelicanJourney } from './save';
 import { buildPlaces } from './places';
+import { Story, CHAPTERS } from './story';
 import { HUD } from '../ui/hud';
 import { titleScreen, chooseScreen, nameScreen, pauseScreen, listScreen, esc, type Screen } from '../ui/screens';
 import type { QualitySetting } from '../core/quality';
@@ -44,6 +45,7 @@ export class Game {
   readonly village: Village;
   readonly fish: Fishery;
   jobs: Jobs | null = null;
+  story: Story | null = null;
   j: PelicanJourney | null = null;
   city = 0;
   private screens: Record<string, Screen> = {};
@@ -73,7 +75,7 @@ export class Game {
     d.scene.add(this.flight.body);
     this.flight.perch(d.harbor.perch, Math.PI, d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
     this.input = new Input(d.canvas);
-    this.chase = new ChaseCam(d.camera, d.waterH);
+    this.chase = new ChaseCam(d.camera, d.waterH, d.harbor.solids);
     this.hud.onPause = () => this.pause();
     this.hud.setVisible(false);
     this.input.setVisible(false);
@@ -104,6 +106,9 @@ export class Game {
   private showTitle() {
     this.jobs?.dispose();
     this.jobs = null;
+    this.story?.dispose();
+    this.story = null;
+    this.village.setBoard(false);
     this.marketBeacon.setAlpha(0);
     this.flight.perch(this.d.harbor.perch, Math.PI, this.d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
     this.titleT = 0;
@@ -160,12 +165,24 @@ export class Game {
     this.jobs = new Jobs(this.d.scene, places, this.j, {
       say: (t, at, who) => this.hud.say(t, at, who),
       goal: (t) => this.hud.goal(t),
-      paid: (b, t, n, tr) => { this.chase.closeUp = 2.5; this.hud.paid(b, t, n, tr); this.refreshHud(); this.save(); },
+      paid: (b, t, n, tr) => { this.chase.closeUp = 2.5; this.hud.paid(b, t, n, tr); this.refreshHud(); this.story?.poke(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
       levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
     });
     this.jobs.start();
+    this.story?.dispose();
+    const H = this.d.harbor;
+    this.story = new Story(this.d.scene, this.j, {
+      say: (t, at, who) => this.hud.say(t, at, who),
+      goal: (t) => this.hud.goal(t),
+      toast: (t) => this.hud.toast(t),
+      banner: (a, b) => this.hud.banner(a, b),
+      sound: (n) => this.audio.play(n as any),
+      reward: (c, tr) => { const j = this.j!; j.coins += c; j.earnedToday += c; j.trust += tr; this.hud.paid(c, 0, '', tr); this.refreshHud(); this.save(); },
+      buildBoard: () => { this.village.setBoard(true); this.refreshHud(); this.save(); },
+    }, { pierEnd: H.places['main pier end'], tower: H.places['clock tower'], home: this.village.home });
+    this.village.setBoard((this.j.story.c2 ?? 0) >= 4);
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
     this.flight.perch(this.d.harbor.perch, Math.PI, this.d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
     this.chase.snap();
@@ -231,6 +248,7 @@ export class Game {
       j.coins -= cost;
       j.upgrades[k]++;
       this.applyUpgrades();
+      this.story?.poke();
       this.audio.play('levelup');
       this.refreshHud();
       this.save();
@@ -242,10 +260,15 @@ export class Game {
 
   private openJournal() {
     const j = this.j!, lvl = trustLevel(j.trust);
-    const regs = [['pip', 'Pip', 'A brave little mouse. Commutes to the Marigold.'], ['pennywhistle', 'Mrs. Pennywhistle', 'Elderly hedgehog. Likes it gentle. Tips in cookies.'], ['doris', 'Doris', 'A bullfrog with a stall at the fish market.']];
+    const regs = [['pip', 'Pip', 'A brave little mouse. Commutes to the Marigold.'], ['pennywhistle', 'Mrs. Pennywhistle', 'Elderly hedgehog. Likes it gentle. Tips in cookies.'], ['doris', 'Doris', 'A bullfrog with a stall at the fish market.'], ['clementine', 'Clementine', 'Squirrel barista at the Harbour Light Café in Old Town. Loves a swoop.']];
+    const ch = CHAPTERS[Math.min(j.chapter, CHAPTERS.length) - 1];
+    const objs = this.story?.objectives() ?? [];
     this.screens.journal.q('.body').innerHTML = `
       <p><b>${esc(j.name)}</b>, founder of Pelican Air</p>
-      <p>Chapter 1: Begging for rides</p>
+      <h3>Chapter ${ch.n}: ${ch.title}</h3>
+      <p><small>${ch.sub}</small></p>
+      ${objs.map(([t, done]) => `<p class="obj${done ? ' done' : ''}">${done ? '✓' : '○'} ${esc(t)}</p>`).join('')}
+      <h3>Pelican Air</h3>
       <p>Trust ${lvl}: ${TRUST_LEVELS[lvl - 1].name} (${j.trust} points${lvl < 3 ? `, next level at ${TRUST_LEVELS[lvl].at}` : ''})</p>
       <p>${j.deliveries} passengers delivered · ${j.fish} fish in your pouch</p>
       <h3>Regulars</h3>
@@ -388,8 +411,16 @@ export class Game {
     if (inp.state.pause) { this.pause(); return; }
     this.flight.update(dt, inp.state);
     this.d.pelican.carry = this.jobs?.current ? 0.45 : this.j && this.j.fish > 0 ? Math.min(0.7, 0.3 + this.j.fish * 0.07) : 0;
-    let label = this.jobs ? this.jobs.update(dt, this.flight, inp.state.action) : null;
+    const carrying = !!this.jobs?.current;
+    const sGoal = this.story?.goal(carrying) ?? null;
+    if (this.jobs) this.jobs.quiet = !!this.story?.racing || !!sGoal;
+    // one-off story moments (talk, race, build) take the action button over passengers
+    const sLabel = this.story ? this.story.update(dt, this.flight, inp.state.action, carrying) : null;
+    let label = this.jobs ? this.jobs.update(dt, this.flight, inp.state.action && !sLabel) : null;
     const j = this.j!;
+    if (sLabel) label = sLabel;
+    if (sGoal) this.hud.goal(sGoal);
+    if (!j.story.oldtown && this.flight.pos.z < -68) { j.story.oldtown = 1; this.hud.banner('Old Town', 'New district'); this.save(); }
     // other actions when no passenger action is offered
     const grounded = this.flight.mode === 'perched' || this.flight.mode === 'swimming';
     const atMarket = grounded && this.flight.perchedOn?.name === 'quay' && Math.hypot(this.flight.pos.x - this.marketPos.x, this.flight.pos.z - this.marketPos.z) < 10;
@@ -415,7 +446,7 @@ export class Game {
     }
     const groundY = this.d.waterH(this.flight.pos.x, this.flight.pos.z);
     this.audio.update(this.flight.speed, this.flight.pos.y - groundY, this.flight.mode === 'flying' || this.flight.mode === 'takeoff');
-    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: !this.jobs?.current && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.jobs?.target() ?? null, birdPos: this.flight.pos });
+    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.story?.target(carrying) ?? (!carrying && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.jobs?.target() ?? null), birdPos: this.flight.pos });
     j.playtime += dt;
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }

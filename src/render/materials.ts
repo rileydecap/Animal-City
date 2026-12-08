@@ -232,6 +232,70 @@ function bakeShingles(): PBRMaps {
   return finish(b, S, 4);
 }
 
+
+function bakeBrick(): PBRMaps {
+  // Old Town brick: running bond, soot and lime bloom, recessed mortar.
+  const N = new PNoise(81);
+  const b = newBake(S);
+  const rows = 16, cols = 4;
+  const reds = [hex(0x8c4632), hex(0x7a3c2c), hex(0x9a5a3e), hex(0x6e3a2e), hex(0xa4684a)];
+  const mortar = hex(0xa79f92);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const ri = Math.floor(v * rows), rv = v * rows - ri;
+    const off = ri % 2 ? 0.5 / cols : 0;
+    const uu = (u + off) % 1, ci = Math.floor(uu * cols), cu = uu * cols - ci;
+    const h = hash2(ci, ri, 5);
+    // brick aspect: 4 per row, 16 rows -> each brick is 2:1 in uv (u 1/4, v 1/16 => 4:1 scaled by 0.5 in geometry)
+    const eu = Math.min(cu, 1 - cu) * 4, ev = Math.min(rv, 1 - rv);
+    const edge = Math.min(eu * 0.5, ev);
+    const chip = N.noise(u * 64, v * 64, 64, 64) * 0.05;
+    const bevel = smooth(0.06, 0.16, edge + chip);
+    const n = N.fbm(u, v, 24, 24, 4);
+    let c = reds[Math.floor(h[0] * reds.length) % reds.length];
+    c = mix3(c, hex(0x3a2a24), smooth(0.55, 0.95, h[1]) * 0.35); // burnt headers
+    c = [c[0] * (0.88 + n * 0.24), c[1] * (0.88 + n * 0.24), c[2] * (0.88 + n * 0.24)];
+    const bloom = smooth(0.15, 0.6, N.fbm(u, v + 3, 3, 3, 4)) * 0.25; // efflorescence
+    c = mix3(c, hex(0xc9c0b0), bloom * smooth(0.2, 0.9, N.noise(u * 32, v * 32, 32, 32) + 0.5));
+    c = mix3(mortar, c, bevel);
+    const i = y * S + x;
+    b.albedo.set(c, i * 3);
+    b.height[i] = bevel * (0.75 + n * 0.25) + chip;
+    b.rough[i] = 0.82 + n * 0.1;
+    b.ao[i] = lerp(0.45, 1, bevel);
+  }
+  return finish(b, S, 3);
+}
+
+function bakeCobble(): PBRMaps {
+  // Rounded granite setts in rows, dark joints, worn tops that catch the light.
+  const N = new PNoise(83);
+  const b = newBake(S);
+  const rows = 8, cols = 6;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const ri = Math.floor(v * rows), rv = v * rows - ri;
+    const off = (hash1(ri, 4) * 0.8) / cols;
+    const uu = (u + off + 1) % 1, ci = Math.floor(uu * cols), cu = uu * cols - ci;
+    const h = hash2(ci, ri, 6);
+    const dx = (cu - 0.5) * 2, dy = (rv - 0.5) * 2;
+    const r = Math.pow(Math.pow(Math.abs(dx), 3) + Math.pow(Math.abs(dy), 3), 1 / 3);
+    const wob = N.noise(u * 48, v * 48, 48, 48) * 0.08;
+    const dome = smooth(1.0, 0.72, r + wob);
+    const n = N.fbm(u, v, 32, 32, 4);
+    let c = mix3(hex(0x6c6a66), hex(0x8a857c), h[0]);
+    c = mix3(c, hex(0x5c5048), h[1] * 0.4);
+    c = [c[0] * (0.85 + n * 0.3), c[1] * (0.85 + n * 0.3), c[2] * (0.85 + n * 0.3)];
+    c = mix3(hex(0x2a2724), c, dome);
+    const i = y * S + x;
+    b.albedo.set(c, i * 3);
+    b.height[i] = dome * (0.6 + 0.4 * Math.sqrt(Math.max(0, 1 - r * r))) + n * 0.05;
+    b.rough[i] = lerp(0.95, 0.62, dome) - n * 0.08;
+    b.ao[i] = lerp(0.35, 1, dome);
+  }
+  return finish(b, S, 3.5);
+}
+
 // ---------------------------------------------------------------- materials
 
 export interface MatOptions {
@@ -313,6 +377,8 @@ export const Tex = {
   stone: () => get('stone', bakeStone),
   corrugated: () => get('corr', bakeCorrugated),
   shingles: () => get('shingles', bakeShingles),
+  brick: () => get('brick', bakeBrick),
+  cobble: () => get('cobble', bakeCobble),
   siding: (paint: number) => get('siding' + paint, () => bakeSiding(paint)),
 };
 
@@ -321,6 +387,7 @@ export async function prebake(progress: (f: number) => void) {
   const jobs: Array<() => unknown> = [
     Tex.deck, Tex.piling, () => (barnacles ??= bakeBarnacles()), Tex.stone, Tex.corrugated, Tex.shingles,
     () => Tex.siding(0x2f5d7c), () => Tex.siding(0xa8402f), () => Tex.siding(0xe6dcc4), () => Tex.siding(0x4f7a5a),
+    Tex.brick, Tex.cobble,
   ];
   for (let i = 0; i < jobs.length; i++) {
     jobs[i]();
