@@ -47,7 +47,7 @@ export function titleScreen(h: TitleHooks) {
   return s;
 }
 
-export function chooseScreen(onPick: () => void, onBack: () => void) {
+export function chooseScreen(onPick: (animal: 'pelican' | 'mole') => void, onBack: () => void) {
   const s = new Screen('choose', `
     <div class="panel">
       <h2>Choose your journey</h2>
@@ -56,14 +56,17 @@ export function chooseScreen(onPick: () => void, onBack: () => void) {
           <b>Pelican</b><span>A harbour pelican starting an air-taxi.</span>
           <em>Earn by flying animals around the city.</em><i>Easy · recommended first</i>
         </button>
-        <div class="card locked" aria-disabled="true"><b>Mole</b><span>Digging and scavenging under the old town.</span><i>Coming later</i></div>
+        <button type="button" class="card pick" data-a="mole">
+          <b>Mole</b><span>A mole tunnelling under Old Town.</span>
+          <em>Dig for worms and lost treasure, sell it up the cellar hatch.</em><i>New · chapter 1 playable</i>
+        </button>
         <div class="card locked" aria-disabled="true"><b>Dog</b><span>A family dog with a secret jewellery habit.</span><i>Coming later</i></div>
       </div>
       <button type="button" class="link" data-a="back">Back</button>
     </div>`);
   s.root.addEventListener('click', (e) => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.a;
-    if (a === 'pelican') onPick(); else if (a === 'back') onBack();
+    if (a === 'pelican' || a === 'mole') onPick(a); else if (a === 'back') onBack();
   });
   return s;
 }

@@ -3,6 +3,8 @@
 
 import type { CrewMember } from './crew';
 
+import { newMole, type MoleJourney } from '../mole/moleGame';
+
 export type AnimalId = 'pelican' | 'mole' | 'dog';
 
 export interface PelicanJourney {
@@ -34,7 +36,7 @@ export interface City {
   id: number;
   created: number;
   flags: Record<string, boolean>;
-  journeys: Partial<Record<AnimalId, PelicanJourney>>;
+  journeys: { pelican?: PelicanJourney; mole?: MoleJourney; dog?: unknown };
 }
 
 export interface SaveRoot { version: 1; cities: City[]; last: { city: number; animal: AnimalId } | null }
@@ -114,6 +116,11 @@ function migrate(root: any): SaveRoot {
       const d = newPelican(p.name ?? 'Pelican');
       c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) }, story: { ...(p.story ?? {}) }, items: { ...(p.items ?? {}) }, builds: { ...(p.builds ?? {}) }, crew: [...(p.crew ?? [])] };
       if (old) toTracks(c.journeys.pelican);
+    }
+    const m = c.journeys?.mole;
+    if (m) {
+      const d = newMole(m.name ?? 'Mole');
+      c.journeys.mole = { ...d, ...m, upgrades: { ...d.upgrades, ...(m.upgrades ?? {}) }, story: { ...(m.story ?? {}) }, items: { ...(m.items ?? {}) }, tunnels: [...(m.tunnels ?? [])] };
     }
   }
   root.version = 1;

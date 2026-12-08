@@ -1,0 +1,526 @@
+// The mole's journey (Phase 3, M1): dig through the ground under Old Town,
+// sense worms and lost things through the dirt, eat to keep going, and sell
+// finds to Biscuit through the pawn shop's cellar hatch.
+import { Scene, PerspectiveCamera, Vector3, MathUtils, PointLight, Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, AdditiveBlending, Color, TorusGeometry, InstancedMesh, Matrix4, Quaternion, Euler, DoubleSide } from 'three/webgpu';
+import { uv, vec3, smoothstep, uniform, float, sin, time, positionWorld, floor, fract, mix, mx_noise_float } from 'three/tsl';
+import { Soil, vnoise } from './soil';
+import { Mole } from '../animals/mole';
+import type { Input } from '../game/input';
+import type { HUD } from '../ui/hud';
+import type { Audio } from '../game/audio';
+import { ITEMS, rollFind, count, add } from '../game/items';
+import { Screen, esc } from '../ui/screens';
+import type { Harbor } from '../world/harbor';
+
+export interface MoleJourney {
+  name: string;
+  coins: number;
+  hunger: number; stamina: number;
+  items: Record<string, number>;
+  tunnels: string[];
+  pos: [number, number, number]; yaw: number;
+  chapter: number;
+  story: Record<string, number>;
+  upgrades: { claws: number; belly: number; nose: number; pack: number };
+  playtime: number;
+}
+
+const G = 2.4;                                   // Old Town ground level
+export const HOME = new Vector3(-12, G - 1.7, -150);  // the home burrow, under the west side of Old Town
+const CELLAR = new Vector3(25.6, G - 1.9, -111.2);    // under Kessler Pawn
+const R = 0.21;                                 // tunnel radius (the mole is scaled up for a phone screen)
+
+export function newMole(name: string): MoleJourney {
+  return { name, coins: 0, hunger: 80, stamina: 100, items: {}, tunnels: [], pos: [HOME.x, HOME.y, HOME.z + 0.6], yaw: Math.PI, chapter: 1, story: {}, upgrades: { claws: 0, belly: 0, nose: 0, pack: 0 }, playtime: 0 };
+}
+
+export function moleNameScreen(onDone: (name: string) => void, onBack: () => void) {
+  const NAMES = ['Digby', 'Velvet', 'Molly', 'Snuffles', 'Burrows', 'Professor Paws', 'Mudge', 'Clod', 'Tilly Tunnels', 'Sir Shovel'];
+  const s = new Screen('molename', `
+    <div class="panel bottom">
+      <h2>Name your mole</h2>
+      <div class="namerow">
+        <input type="text" maxlength="20" autocomplete="off" autocapitalize="words" spellcheck="false" aria-label="Mole name" />
+        <button type="button" class="dice" data-a="dice" aria-label="Random name">🎲</button>
+      </div>
+      <p class="fine">Hold Dig to tunnel forward and drag to steer. Hold Sense to feel for worms and lost things through the dirt.</p>
+      <div class="actions"><button type="button" class="link" data-a="back">Back</button><button type="button" class="primary" data-a="go">Start digging</button></div>
+    </div>`);
+  const input = s.q<HTMLInputElement>('input');
+  const roll = () => { input.value = NAMES[Math.floor(Math.random() * NAMES.length)]; };
+  roll();
+  s.root.addEventListener('click', (e) => {
+    const a = (e.target as HTMLElement).closest('button')?.dataset.a;
+    if (a === 'dice') roll(); else if (a === 'go') onDone(input.value.trim() || 'Mole'); else if (a === 'back') onBack();
+  });
+  return s;
+}
+
+export interface MoleDeps {
+  scene: Scene; camera: PerspectiveCamera; input: Input; hud: HUD; audio: Audio; harbor: Harbor;
+  save(): void; setSurface(v: boolean): void; quit(): void;
+}
+
+interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Group }
+
+export class MoleGame {
+  readonly soil = new Soil(G);
+  readonly mole = new Mole();
+  readonly pos = new Vector3();
+  private yaw = 0;
+  private pitch = 0;
+  private trail: Vector3[] = [];
+  private light = new PointLight(0xffd2a8, 3.2, 6, 2);
+  private senseLight = new PointLight(0xff9a50, 0, 3, 2);
+  private glows: Glow[] = [];
+  private uSenseA = uniform(0);
+  private sense = 0;
+  private props = new Group();
+  private hud: HTMLElement;
+  private bars: { hunger: HTMLElement; sense: HTMLElement };
+  private spawnCD = 0;
+  private toastCD = 0;
+  private dug = 0;
+  private saveT = 0;
+  private fainting = 0;
+  private sell: Screen | null = null;
+  private trees: Vector3[] = [];
+  private houses: Array<{ min: Vector3; max: Vector3 }> = [];
+  /** Tone-mapping exposure the renderer should use underground. */
+  readonly exposure = 1.25;
+  menuOpen = false;
+
+  constructor(private d: MoleDeps, readonly j: MoleJourney) {
+    d.scene.add(this.soil.root, this.mole.root, this.light, this.senseLight, this.props);
+    this.mole.root.scale.setScalar(1.25);
+    // what's down here: tree roots under the trees, stone foundations under the houses
+    for (const s of d.harbor.solids) {
+      if (s.name === 'tree') this.trees.push(s.min.clone().add(s.max).multiplyScalar(0.5));
+      if (s.name.startsWith('oldtown ')) this.houses.push({ min: s.min, max: s.max });
+    }
+    this.buildHome();
+    this.buildCellar();
+    this.pos.set(...j.pos);
+    this.yaw = j.yaw;
+    this.soil.load(j.tunnels);
+    if (!j.tunnels.length) this.firstDig();
+    // camera trail: back along the heading while that's open tunnel, else stay on the mole
+    const backDir = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    let lastOpen = this.pos.clone();
+    for (let i = 0; i < 40; i++) {
+      const p = this.pos.clone().addScaledVector(backDir, i * 0.03);
+      if (this.soil.open(p, 0.03)) lastOpen = p;
+      this.trail.push(lastOpen.clone());
+    }
+    d.camera.position.copy(this.trail[20]).add(new Vector3(0, 0.1, 0));
+    if (!this.soil.open(d.camera.position, 0.02)) d.camera.position.copy(this.trail[20]);
+    // HUD: hunger, stamina, sense meter
+    this.hud = document.createElement('div');
+    this.hud.className = 'mole-hud';
+    this.hud.innerHTML = `<div class="bar hunger"><span>Hunger</span><i><b></b></i></div><div class="bar sense"><span>Sense</span><i><b></b></i></div>`;
+    document.body.appendChild(this.hud);
+    this.bars = { hunger: this.hud.querySelector('.hunger b')!, sense: this.hud.querySelector('.sense b')! };
+    document.body.classList.add('mole');
+    d.input.setLabels('Dig', 'Sense');
+    d.setSurface(false);
+    d.hud.setCoins(j.coins, 0, true);
+    this.spawnAround(true);
+    d.hud.goal(this.goal());
+  }
+
+  dispose() {
+    this.d.scene.remove(this.soil.root, this.mole.root, this.light, this.senseLight, this.props);
+    for (const g of this.glows) { this.d.scene.remove(g.sprite); if (g.mesh) this.d.scene.remove(g.mesh); }
+    this.glows = [];
+    this.soil.dispose();
+    this.hud.remove();
+    this.sell?.root.remove();
+    document.body.classList.remove('mole');
+    this.d.input.setLabels('Flap', 'Dive');
+    this.d.setSurface(true);
+  }
+
+  /** Store position and tunnels in the journey before a save. */
+  snapshot() {
+    this.j.pos = [this.pos.x, this.pos.y, this.pos.z];
+    this.j.yaw = this.yaw;
+    this.j.tunnels = this.soil.save();
+  }
+
+  focus() { return this.pos; }
+
+  // ------------------------------------------------------------------ world pieces
+  private firstDig() {
+    // the home burrow: a rounded chamber with a short bolt-hole, as real moles dig
+    this.soil.carve(HOME, 0.75, 0.15);
+    this.soil.carve(HOME.clone().add(new Vector3(0.5, -0.1, 0.2)), 0.6, 0.15);
+    for (let i = 0; i <= 6; i++) { const c = HOME.clone().add(new Vector3(0, 0, 0.7 + i * 0.12)); this.soil.carve(c, R); this.soil.carve(c.add(new Vector3(0, R * 0.6, 0)), R * 0.85); }
+    // Biscuit's cellar: a little room of open space under the shop
+    for (let x = -0.9; x <= 0.9; x += 0.3) for (let z = -1.2; z <= 1.2; z += 0.3) this.soil.carve(CELLAR.clone().add(new Vector3(x, 0.2, z)), 0.55, 0.03);
+    this.soil.flush();
+  }
+
+  private buildHome() {
+    // a nest of dry leaves and grass in the chamber, like a real mole's
+    const leaf = new MeshStandardNodeMaterial({ roughness: 0.9, side: DoubleSide });
+    const n = 140;
+    const leaves = new InstancedMesh(new SphereGeometry(1, 8, 4), leaf, n);
+    const m = new Matrix4(), q = new Quaternion(), e = new Euler(), sc = new Vector3(), p = new Vector3();
+    const cols = [new Color(0x6b4a26), new Color(0x8a6a3a), new Color(0x4d3a22), new Color(0x9a8450)];
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.55;
+      p.set(HOME.x + Math.cos(a) * r, HOME.y - 0.62 + Math.random() * 0.1 + r * r * 0.55, HOME.z + Math.sin(a) * r);
+      e.set((Math.random() - 0.5) * 0.8, Math.random() * 6.3, (Math.random() - 0.5) * 0.8);
+      sc.set(0.03 + Math.random() * 0.02, 0.004, 0.018 + Math.random() * 0.012);
+      leaves.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
+      leaves.setColorAt(i, cols[i % cols.length]);
+    }
+    leaves.receiveShadow = true;
+    this.props.add(leaves);
+  }
+
+  private buildCellar() {
+    // brick back wall, a wooden shelf of junk, a hatch in the ceiling with light around it
+    const brick = new MeshStandardNodeMaterial({ roughness: 0.9 });
+    {
+      // running-bond bricks with sunken mortar, laid along the wall (z) and up (y)
+      const p = positionWorld, row = p.y.div(0.075), rowI = floor(row);
+      const col = p.z.div(0.21).add(fract(rowI.mul(0.5)));
+      const mortar = smoothstep(0.07, 0.02, fract(row)).max(smoothstep(0.035, 0.01, fract(col))).max(smoothstep(0.965, 0.99, fract(col)));
+      const tint = mx_noise_float(vec3(floor(col), rowI, 1.7).mul(1.3)).mul(0.5).add(0.5);
+      const grime = mx_noise_float(p.mul(9)).mul(0.5).add(0.5);
+      const b = mix(vec3(0.16, 0.05, 0.035), vec3(0.24, 0.09, 0.05), tint).mul(grime.mul(0.4).add(0.7));
+      brick.colorNode = mix(b, vec3(0.2, 0.19, 0.17), mortar);
+      brick.roughnessNode = mix(float(0.85), float(1), mortar);
+    }
+    const wall = new Mesh(new BoxGeometry(0.1, 1.2, 2.8), brick);
+    wall.position.copy(CELLAR).add(new Vector3(1.05, 0.25, 0));
+    this.props.add(wall);
+    const wood = new MeshStandardNodeMaterial({ color: 0x5b4632, roughness: 0.8 });
+    const shelf = new Mesh(new BoxGeometry(0.3, 0.04, 1.4), wood); shelf.position.copy(CELLAR).add(new Vector3(0.88, 0.35, 0)); this.props.add(shelf);
+    for (let i = 0; i < 6; i++) {
+      const jar = new Mesh(new CylinderGeometry(0.05, 0.05, 0.14, 10), new MeshStandardNodeMaterial({ color: [0x6f8f6a, 0x8a6a3a, 0x3d4a5a][i % 3], roughness: 0.3 }));
+      jar.position.copy(CELLAR).add(new Vector3(0.88, 0.44, -0.6 + i * 0.24)); this.props.add(jar);
+    }
+    const hatch = new Mesh(new BoxGeometry(0.5, 0.04, 0.5), wood); hatch.position.copy(CELLAR).add(new Vector3(0.3, 0.78, 0)); this.props.add(hatch);
+    const glow = new MeshStandardNodeMaterial({ roughness: 1 }); glow.emissiveNode = vec3(1, 0.8, 0.5).mul(2.5);
+    const crack = new Mesh(new BoxGeometry(0.52, 0.01, 0.02), glow); crack.position.copy(hatch.position).add(new Vector3(0, -0.025, 0.25)); this.props.add(crack);
+    const l = new PointLight(0xffd8a0, 1.2, 3, 2); l.position.copy(hatch.position).add(new Vector3(0, -0.2, 0)); this.props.add(l);
+    // a little bell on a string: knock and Biscuit opens the hatch
+    const bell = new Mesh(new SphereGeometry(0.03, 10, 8), new MeshStandardNodeMaterial({ color: 0xc89b3c, roughness: 0.3, metalness: 1 }));
+    bell.position.copy(hatch.position).add(new Vector3(-0.3, -0.25, 0)); this.props.add(bell);
+  }
+
+  // ------------------------------------------------------------------ worms and finds
+  private glowSprite(kind: 'worm' | 'find') {
+    const m = new SpriteNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: AdditiveBlending, fog: false });
+    const r = uv().sub(0.5).length();
+    const c = kind === 'worm' ? vec3(1.0, 0.45, 0.55) : vec3(1.0, 0.8, 0.35);
+    m.colorNode = c.mul(smoothstep(0.5, 0.0, r).pow(2)).mul(this.uSenseA.mul(0.85).add(0.15)).mul(sin(time.mul(kind === 'worm' ? 4 : 2)).mul(0.15).add(0.85));
+    const s = new Sprite(m);
+    s.renderOrder = 9;
+    s.scale.setScalar(kind === 'worm' ? 0.35 : 0.5);
+    return s;
+  }
+
+  private spawnAround(initial = false) {
+    const worms = this.glows.filter((g) => g.kind === 'worm').length;
+    const finds = this.glows.filter((g) => g.kind === 'find').length;
+    const want = { worm: 8, find: 5 };
+    for (const kind of ['worm', 'find'] as const) {
+      let have = kind === 'worm' ? worms : finds;
+      for (let tries = 0; have < want[kind] && tries < 30; tries++) {
+        const a = Math.random() * Math.PI * 2, r = (initial ? 2 : 5) + Math.random() * (kind === 'worm' ? 6 : 12);
+        const p = new Vector3(this.pos.x + Math.cos(a) * r, G - 0.5 - Math.random() * (kind === 'worm' ? 1.6 : 4.5), this.pos.z + Math.sin(a) * r);
+        if (this.soil.open(p) || this.blocked(p)) continue;
+        const sprite = this.glowSprite(kind);
+        sprite.position.copy(p);
+        this.d.scene.add(sprite);
+        const g: Glow = { pos: p, kind, sprite };
+        if (kind === 'find') g.item = rollFind();
+        else g.mesh = this.wormMesh(p);
+        this.glows.push(g);
+        have++;
+      }
+    }
+  }
+
+  private wormMat: MeshStandardNodeMaterial | null = null;
+  private wormMesh(p: Vector3) {
+    this.wormMat ??= new MeshStandardNodeMaterial({ color: 0xc8707a, roughness: 0.35 });
+    const g = new Group();
+    for (let i = 0; i < 7; i++) { const s = new Mesh(new SphereGeometry(0.018, 8, 6), this.wormMat); s.position.set(Math.sin(i * 0.8) * 0.03, Math.cos(i * 0.5) * 0.01, i * 0.022 - 0.07); g.add(s); }
+    const band = new Mesh(new TorusGeometry(0.019, 0.006, 6, 10), new MeshStandardNodeMaterial({ color: 0xd88a8a, roughness: 0.4 })); band.position.z = -0.02; g.add(band);
+    g.position.copy(p); g.rotation.y = Math.random() * 6;
+    this.d.scene.add(g);
+    return g;
+  }
+
+  private removeGlow(g: Glow) {
+    this.d.scene.remove(g.sprite);
+    if (g.mesh) this.d.scene.remove(g.mesh);
+    this.glows = this.glows.filter((x) => x !== g);
+  }
+
+  // ------------------------------------------------------------------ soil rules
+  /** Why the mole can't dig here, or null. */
+  private blocked(p: Vector3): string | null {
+    if (p.y > G - 0.3) return 'That way is the surface. Molehills come later';
+    if (p.y < G - 7) return 'Solid bedrock. Too deep to dig';
+    if (p.x < -105 || p.x > 105 || p.z < -255 || p.z > -70) return 'The ground is too hard past here';
+    for (const h of this.houses) if (p.x > h.min.x + 0.3 && p.x < h.max.x - 0.3 && p.z > h.min.z + 0.3 && p.z < h.max.z - 0.3 && p.y > G - 2.6) return 'A stone foundation. You need stronger claws';
+    if (this.j.upgrades.claws < 1) for (const t of this.trees) if (Math.hypot(p.x - t.x, p.z - t.z) < 1.0 && p.y > G - 1.6) return 'Thick tree roots. You need sharper claws';
+    if (Math.abs(p.x - CELLAR.x) < 1.05 && Math.abs(p.z - CELLAR.z) < 1.5 && p.y > CELLAR.y + 0.7) return 'The cellar floor above';
+    return null;
+  }
+
+  /** Digging speed by soil: loam is quick, clay slow, gravel slower. */
+  private hardness(p: Vector3) {
+    const depth = G - p.y + (vnoise(p.x * 3.1, p.y * 3.1, p.z * 3.1) - 0.5) * 0.7;
+    return depth < 2.6 ? 1 : depth < 5 ? 0.6 : 0.4;
+  }
+
+  private soilName(p: Vector3) { const k = this.hardness(p); return k >= 1 ? 'Loam' : k >= 0.5 ? 'Clay' : 'Gravel'; }
+
+  // ------------------------------------------------------------------ frame
+  /** Returns the action label, or null. */
+  update(dt: number): string | null {
+    const j = this.j, inp = this.d.input.state;
+    j.playtime += dt;
+    if (this.fainting > 0) { this.updateFaint(dt); return null; }
+    // steer: the stick turns the snout; pitch is slower and limited so tunnels stay walkable
+    this.yaw -= inp.steerX * 1.9 * dt;
+    this.pitch = MathUtils.clamp(this.pitch + inp.steerY * 1.1 * dt, -1.0, 1.0);
+    if (Math.abs(inp.steerY) < 0.1) this.pitch *= Math.exp(-dt * 1.2); // drift back to level
+    const fwd = new Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
+    let digging = 0, walking = 0;
+    if (inp.flap && j.stamina > 0) {
+      const head = this.pos.clone().addScaledVector(fwd, 0.24);
+      const open = this.soil.open(head, 0.04);
+      if (open) {
+        const step = Math.min(0.08, 1.2 * dt);
+        this.pos.addScaledVector(fwd, step);
+        walking = 1;
+      } else {
+        const why = this.blocked(head);
+        if (why) {
+          if (this.toastCD <= 0) { this.d.hud.toast(why); this.toastCD = 2.5; this.d.audio.play('bump'); }
+        } else {
+          const k = this.hardness(head) * (1 + this.j.upgrades.claws * 0.35);
+          const step = Math.min(0.06, 0.75 * k * dt);
+          const c = this.pos.clone().addScaledVector(fwd, 0.2);
+          this.soil.carve(c, R, 0.14);
+          // a little headroom over the back: real runs are rounder, but the camera needs to see over the mole
+          this.soil.carve(c.add(new Vector3(0, R * 0.6, 0)), R * 0.85, 0.12);
+          this.pos.addScaledVector(fwd, step);
+          this.dug += step;
+          j.story.dug = (j.story.dug ?? 0) + step;
+          j.stamina = Math.max(0, j.stamina - (6 / k) * dt);
+          digging = 1;
+          if (j.stamina <= 0) this.d.hud.toast('Out of breath. Stop and rest a moment');
+        }
+      }
+    }
+    if (!digging) j.stamina = Math.min(100, j.stamina + (walking ? 4 : 14) * dt);
+    // keep the body inside the tunnel: nudge back toward open space
+    if (!this.soil.open(this.pos, 0.02)) {
+      for (const t of this.trail) if (this.soil.open(t, 0.05)) { this.pos.lerp(t, Math.min(1, dt * 6)); break; }
+    }
+    this.toastCD -= dt;
+    // hunger
+    const hungerMax = 100 + j.upgrades.belly * 40;
+    j.hunger = Math.max(0, j.hunger - (0.28 + digging * 0.5) * dt);
+    if (j.hunger <= 0) { this.startFaint(); return null; }
+    // sense
+    this.sense = MathUtils.damp(this.sense, inp.dive ? 1 : 0, 6, dt);
+    this.uSenseA.value = this.sense;
+    this.soil.uSense.value = this.sense;
+    this.senseLight.intensity = this.sense * 1.4;
+    // worms and finds
+    let signal = 0;
+    const range = 7 + j.upgrades.nose * 4;
+    for (const g of [...this.glows]) {
+      const dd = g.pos.distanceTo(this.pos);
+      if (dd < range) signal = Math.max(signal, 1 - dd / range);
+      g.sprite.visible = dd < (this.sense > 0.2 ? range : 2.2);
+      if (g.mesh) { g.mesh.rotation.y += dt * 0.8; g.mesh.visible = this.soil.open(g.pos, -0.12); }
+      if (dd < 0.34) {
+        if (g.kind === 'worm') {
+          j.hunger = Math.min(hungerMax, j.hunger + 14);
+          j.story.worms = (j.story.worms ?? 0) + 1;
+          this.d.hud.toast(j.story.worms <= 5 ? `Ate a worm (${j.story.worms}/5)` : 'Ate a worm');
+          this.d.audio.play('pickup');
+        } else {
+          const cap = 6 + j.upgrades.pack * 4;
+          const carried = Object.entries(j.items).reduce((a, [k, n]) => a + (ITEMS[k]?.kind === 'valuable' ? n : 0), 0);
+          if (carried >= cap) { if (this.toastCD <= 0) { this.d.hud.toast(`Your pockets are full (${cap}). Sell at Biscuit's cellar`); this.toastCD = 3; } continue; }
+          const it = ITEMS[g.item!];
+          add(j.items, g.item!, 1);
+          if (it.rarity === 'Treasure') this.d.hud.banner(`${it.icon} ${it.name}`, 'Treasure!'); else this.d.hud.toast(`Dug up: ${it.icon} ${it.name}`);
+          this.d.audio.play(it.rarity === 'Treasure' ? 'levelup' : 'coin');
+        }
+        this.removeGlow(g);
+        this.d.hud.goal(this.goal());
+        this.checkChapter();
+      } else if (dd > 30) this.removeGlow(g);
+    }
+    this.spawnCD -= dt;
+    if (this.spawnCD <= 0) { this.spawnCD = 3; this.spawnAround(); }
+    // trail for the camera, a point every few centimetres
+    if (this.trail[0].distanceTo(this.pos) > 0.03) { this.trail.unshift(this.pos.clone()); if (this.trail.length > 60) this.trail.pop(); }
+    this.soil.flush();
+    // mole pose: feet on the tunnel floor, body along the heading
+    this.mole.dig = MathUtils.damp(this.mole.dig, digging, 8, dt);
+    this.mole.walk = MathUtils.damp(this.mole.walk, walking, 8, dt);
+    this.mole.update(dt);
+    this.mole.root.position.copy(this.pos).add(new Vector3(0, -R * 0.82, 0));
+    this.mole.root.rotation.set(0, this.yaw, 0, 'YXZ');
+    this.mole.root.rotateX(-this.pitch);
+    this.camera(dt, fwd);
+    this.mole.root.visible = this.d.camera.position.distanceTo(this.pos) > 0.2;
+    this.updateHud(signal);
+    this.d.hud.update(dt, this.d.camera, { stamina: j.stamina, staminaMax: 100, heading: this.yaw, target: this.target(), birdPos: this.pos });
+    // autosave every 30 s
+    this.saveT += dt;
+    if (this.saveT > 30) { this.saveT = 0; this.d.save(); }
+    return this.action(inp.action);
+  }
+
+  private camera(dt: number, fwd: Vector3) {
+    // ride the path the mole has already dug, up in the headroom, looking down over its back
+    const cam = this.d.camera;
+    const back = this.trail[Math.min(this.trail.length - 1, 20)];
+    const want = back.clone().add(new Vector3(0, 0.15, 0));
+    for (let k = 0; k < 4 && !this.soil.open(want, 0.04); k++) want.y -= 0.04;
+    if (!this.soil.open(want, 0.02)) want.copy(back);
+    cam.position.lerp(want, 1 - Math.exp(-dt * 7));
+    // never sit inside the dirt (turning corners): fall back onto the path itself
+    if (!this.soil.open(cam.position, 0.015)) {
+      let best = want, bd = 1e9;
+      for (const t of this.trail) { const dd = t.distanceTo(cam.position); if (dd < bd && this.soil.open(t, 0.03)) { bd = dd; best = t; } }
+      cam.position.lerp(best, 0.5);
+    }
+    const look = this.pos.clone().addScaledVector(fwd, 0.45).add(new Vector3(0, 0.01, 0));
+    cam.lookAt(look);
+    if (Math.abs(cam.fov - 64) > 0.1) { cam.fov = 64; cam.updateProjectionMatrix(); }
+    this.light.position.copy(cam.position).addScaledVector(fwd, 0.12);
+    this.senseLight.position.copy(this.pos).addScaledVector(fwd, 0.3);
+  }
+
+  /** Compass target: Biscuit's hatch when carrying valuables, the nearest worm when hungry, else home. */
+  private target(): { pos: Vector3; label: string } | null {
+    const j = this.j;
+    if (Object.entries(j.items).some(([k, n]) => n > 0 && ITEMS[k]?.kind === 'valuable')) return this.pos.distanceTo(CELLAR) > 2.5 ? { pos: CELLAR, label: 'Biscuit' } : null;
+    if (j.hunger < 50) {
+      let best: Glow | null = null, bd = 1e9;
+      for (const g of this.glows) if (g.kind === 'worm') { const dd = g.pos.distanceTo(this.pos); if (dd < bd) { bd = dd; best = g; } }
+      if (best) return { pos: best.pos, label: 'Worm' };
+    }
+    return this.pos.distanceTo(HOME) > 12 ? { pos: HOME, label: 'Nest' } : null;
+  }
+
+  private updateHud(signal: number) {
+    const j = this.j;
+    this.bars.hunger.style.width = `${(j.hunger / (100 + j.upgrades.belly * 40)) * 100}%`;
+    this.bars.hunger.parentElement!.parentElement!.classList.toggle('low', j.hunger < 25);
+    this.bars.sense.style.width = `${Math.round(signal * 100)}%`;
+  }
+
+  // ------------------------------------------------------------------ actions and story
+  private action(pressed: boolean): string | null {
+    const j = this.j;
+    if (this.pos.distanceTo(HOME) < 1.0) {
+      if (j.stamina < 95) { if (pressed) { j.stamina = 100; this.d.hud.toast('A quick nap in the leaves'); this.d.save(); } return 'Nap in your nest'; }
+    }
+    if (this.pos.distanceTo(CELLAR) < 1.4 && Object.entries(j.items).some(([k, n]) => n > 0 && ITEMS[k]?.kind === 'valuable')) {
+      if (pressed) this.openSell();
+      return 'Ring for Biscuit';
+    }
+    return null;
+  }
+
+  goal(): string {
+    const j = this.j, st = j.story;
+    if (j.chapter === 1) {
+      if ((st.dug ?? 0) < 8) return `Hold Dig to tunnel. Drag to steer (${Math.floor(st.dug ?? 0)}/8 m)`;
+      if ((st.worms ?? 0) < 5) return `Hold Sense to feel for worms, then dig to them (${st.worms ?? 0}/5)`;
+      if (!st.sold) return Object.keys(j.items).length ? "Sell a find at Biscuit's cellar, under the pawn shop (east)" : 'Dig up something shiny: gold glows when you Sense';
+    }
+    return 'Chapter 2 is on its way. Keep digging, eating and selling';
+  }
+
+  private checkChapter() {
+    const j = this.j, st = j.story;
+    if (j.chapter === 1 && (st.dug ?? 0) >= 8 && (st.worms ?? 0) >= 5 && st.sold) {
+      j.chapter = 2;
+      this.d.hud.banner('Chapter 1 complete', 'Nobody no more');
+      this.d.audio.play('levelup');
+      this.d.save();
+    }
+  }
+
+  private openSell() {
+    const j = this.j;
+    this.sell ??= new Screen('molesell', `<div class="panel tall"><h2>Biscuit's cellar hatch</h2><div class="body"></div><button type="button" class="primary" data-a="back">Done</button></div>`);
+    const s = this.sell;
+    const rate = () => 0.6 + 0.4 * Math.min(100, j.story.biscuit ?? 0) / 100;
+    const render = () => {
+      const vals = Object.values(ITEMS).filter((d) => d.kind === 'valuable' && count(j.items, d.id) > 0);
+      s.q('.body').innerHTML = `<p class="owner">The hatch creaks open. <b>Biscuit</b> peers down. "A mole. With pockets. How enterprising."</p>
+        <p class="fine">Biscuit pays ${Math.round(rate() * 100)}% of value · reputation ${Math.round(j.story.biscuit ?? 0)}/100</p>
+        ${vals.map((d) => `<div class="up"><div><b>${d.icon} ${esc(d.name)}</b><span>${d.rarity} · you have ${count(j.items, d.id)}</span></div><button type="button" data-s="${d.id}">${Math.round(d.price * rate())}</button></div>`).join('') || '<p class="fine">Nothing left to sell.</p>'}`;
+    };
+    s.root.onclick = (e) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('[data-a="back"]')) { this.closeSell(); return; }
+      const b = el.closest('button[data-s]') as HTMLButtonElement | null;
+      if (!b) return;
+      const d = ITEMS[b.dataset.s!];
+      if (!count(j.items, d.id)) return;
+      const price = Math.round(d.price * rate());
+      add(j.items, d.id, -1);
+      j.coins += price;
+      j.story.biscuit = Math.min(100, (j.story.biscuit ?? 0) + (d.rarity === 'Common' ? 2 : d.rarity === 'Uncommon' ? 5 : 12));
+      j.story.sold = 1;
+      this.d.audio.play('coin');
+      this.d.hud.setCoins(j.coins, 0, true);
+      this.checkChapter();
+      render();
+    };
+    render();
+    this.menuOpen = true;
+    this.d.input.setVisible(false);
+    s.show();
+  }
+
+  private closeSell() {
+    this.sell?.hide();
+    this.menuOpen = false;
+    this.d.input.setVisible(true);
+    this.d.hud.goal(this.goal());
+    this.d.save();
+  }
+
+  // ------------------------------------------------------------------ fainting
+  private startFaint() {
+    this.fainting = 0.001;
+    this.d.hud.banner('You fainted from hunger', 'You wake up in your nest');
+    this.d.audio.play('drop');
+  }
+  private updateFaint(dt: number) {
+    this.fainting += dt;
+    this.d.camera.position.y -= dt * 0.05;
+    if (this.fainting > 2.5) {
+      const j = this.j;
+      // drop half of what you carried, rounded down
+      for (const k of Object.keys(j.items)) if (ITEMS[k]?.kind === 'valuable') j.items[k] = Math.ceil(j.items[k] / 2);
+      j.hunger = 50; j.stamina = 100;
+      this.pos.copy(HOME).add(new Vector3(0, 0, 0.6));
+      this.yaw = Math.PI; this.pitch = 0;
+      this.trail = this.trail.map((_, i) => this.pos.clone().add(new Vector3(0, 0, i * 0.03)));
+      this.d.camera.position.copy(this.trail[20]).add(new Vector3(0, 0.12, 0));
+      this.fainting = 0;
+      this.d.save();
+    }
+  }
+}

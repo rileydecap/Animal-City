@@ -109,6 +109,13 @@ export class Input {
     this.actionBtn.hidden = false;
   }
 
+  /** Rename the two hold buttons (the mole uses Dig / Sense). */
+  setLabels(main: string, second: string) {
+    const f = this.el.querySelector<HTMLElement>('.flap')!, dv = this.el.querySelector<HTMLElement>('.dive')!;
+    f.textContent = main; f.setAttribute('aria-label', `${main} (hold)`);
+    dv.textContent = second; dv.setAttribute('aria-label', second);
+  }
+
   setVisible(v: boolean) { this.el.hidden = !v; this.enabled = v; this.clearQueued(); this.flapTouch = false; this.diveTouch = false; }
   clearQueued() { this.actionQueued = false; this.pauseQueued = false; }
   /** Pause key pressed while menus are open (consumes it). */

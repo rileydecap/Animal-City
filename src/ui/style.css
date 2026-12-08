@@ -270,3 +270,19 @@ button { touch-action: manipulation; }
 .crewc .seg button:disabled { opacity: 0.35; }
 .choice .body .primary { display: block; width: 100%; margin: 10px 0 0; text-align: center; padding: 12px 14px; line-height: 1.25; }
 .choice .body .primary:disabled { opacity: 0.45; }
+
+/* ---------------------------------------------------------------- the mole */
+body.mole .hud-trust { display: none; }
+.mole-hud {
+  position: absolute; right: 14px; top: calc(var(--safe-top) + 78px); width: 112px; z-index: 5;
+  display: flex; flex-direction: column; gap: 7px; pointer-events: none;
+  font-size: 11px; color: var(--ink-dim); text-shadow: 0 1px 3px rgba(0,0,0,0.6); text-align: right;
+}
+.mole-hud .bar i { display: block; height: 4px; margin-top: 3px; background: rgba(255,255,255,0.18); border-radius: 2px; overflow: hidden; }
+.mole-hud .bar b { display: block; height: 100%; width: 0; border-radius: 2px; transition: width 0.25s linear; margin-left: auto; }
+.mole-hud .hunger b { background: linear-gradient(90deg, #d9a35b, #f0c97a); }
+.mole-hud .sense b { background: linear-gradient(90deg, #e06a7a, #ffb36b); }
+.mole-hud .hunger.low span { color: #ff8a7a; }
+.mole-hud .hunger.low b { background: #e0574a; animation: molelow 0.9s ease-in-out infinite; }
+@keyframes molelow { 50% { opacity: 0.45; } }
+body:not(.game) .mole-hud, body:has(.screen:not([hidden])) .mole-hud { display: none; }

@@ -67,7 +67,17 @@ async function boot() {
     pelican.root.rotation.y = 1.05; // three-quarter toward the camera and the morning sun
     scene.add(pelican.root);
   }
-  const birdPos = () => (G ? G.flight.pos : pelican.root.position);
+  const birdPos = () => (G ? (G.mole ? G.mole.pos : G.flight.pos) : pelican.root.position);
+  // underground (mole): the town, water and rain are hidden and the sun can't reach
+  let underground = false;
+  const setSurface = (v: boolean) => {
+    underground = !v;
+    harbor.root.visible = oldTown.root.visible = water.mesh.visible = v;
+    rain.mesh.visible = v;
+    // the sky domes would show through any gap in the dirt
+    sky.sky.visible = sky.night.visible = sky.haze.visible = v;
+    if (v) sky.bakeEnvironment();
+  };
 
   // Photo-mode camera: orbit the pelican on its perch.
   const controls = new OrbitControls(camera, canvas);
@@ -157,6 +167,7 @@ async function boot() {
         return p;
       },
       setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
+      setSurface,
     });
     if (params.has('debug')) document.body.classList.add('debug');
   }
@@ -186,6 +197,12 @@ async function boot() {
       pelican.updateIdle(dt);
     }
     sky.update(dt, birdPos());
+    if (underground) {
+      // no sun or sky light through the dirt: only the mole's own lamp-glow and the faint ambient
+      sky.light.intensity = 0;
+      scene.environmentIntensity = 0.05;
+      uFog.value = 0;
+    }
     if (scene.environment !== envBaked) { envBaked = scene.environment; water.setEnvironment(envBaked); }
     water.update(camera.position, env.rain);
     rain.update(camera.position, env.rain);
@@ -193,13 +210,13 @@ async function boot() {
     oldTown.update(env.hour);
 
     // Exposure: open up at night and in heavy fog, like a camera would.
-    const targetExp = MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
+    const targetExp = underground && G?.mole ? G.mole.exposure : MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * (1 - Math.exp(-dt * 2));
     pipeline.setBloom(MathUtils.lerp(0.55, 0.06, env.daylight), MathUtils.lerp(0.55, 3.2, env.daylight));
     // Shallow depth of field on the pelican when close (wildlife lens look).
     const d = game ? camera.position.distanceTo(birdPos()) : camera.position.distanceTo(controls.target);
     pipeline.focusDistance.value = d;
-    pipeline.bokeh.value = preset.dof ? MathUtils.clamp(0.9 - d * 0.1, 0, 0.65) : 0;
+    pipeline.bokeh.value = preset.dof && !underground ? MathUtils.clamp(0.9 - d * 0.1, 0, 0.65) : 0;
     // The DoF composite blends in half-res fields by CoC even at bokeh 0, so push the in-focus range out when it's off.
     pipeline.focalLength.value = pipeline.bokeh.value > 0.05 ? 3.5 : 1e5;
 

@@ -23,6 +23,7 @@ import { makeCritter, type Critter } from './critters';
 import { HUD } from '../ui/hud';
 import { titleScreen, chooseScreen, nameScreen, pauseScreen, listScreen, esc, type Screen } from '../ui/screens';
 import type { QualitySetting } from '../core/quality';
+import { MoleGame, moleNameScreen, newMole } from '../mole/moleGame';
 
 type State = 'title' | 'menu' | 'play' | 'paused';
 
@@ -34,6 +35,8 @@ export interface GameDeps {
   getHour(): number; setHour(h: number): void;
   /** A fresh pelican model for crew pilots. */
   makePelican(): Pelican;
+  /** Show or hide the above-ground world (the mole lives underground). */
+  setSurface(v: boolean): void;
 }
 
 export class Game {
@@ -63,6 +66,8 @@ export class Game {
   private crewEarned = 0;
   private upTab = 0;
   j: PelicanJourney | null = null;
+  /** The mole's journey when playing as the mole. */
+  mole: MoleGame | null = null;
   city = 0;
   private screens: Record<string, Screen> = {};
   private titleT = 0;
@@ -135,6 +140,8 @@ export class Game {
   }
 
   private showTitle() {
+    this.endMole();
+    this.j = null;
     this.jobs?.dispose();
     this.jobs = null;
     this.story?.dispose();
@@ -156,22 +163,24 @@ export class Game {
     this.hud.setVisible(false);
     this.input.setVisible(false);
     const last = this.saves.root.last;
-    const lj = last ? this.saves.root.cities[last.city]?.journeys.pelican : undefined;
+    const lj = last && last.animal === 'pelican' ? this.saves.root.cities[last.city]?.journeys.pelican : undefined;
+    const lm = last && last.animal === 'mole' ? this.saves.root.cities[last.city]?.journeys.mole : undefined;
     this.screens.title?.root.remove();
     this.screens.title = titleScreen({
-      canContinue: !!lj,
-      continueLabel: lj ? `${lj.name} · ${lj.coins} Coins · Trust ${trustLevel(lj.trust)}` : '',
-      onContinue: () => { this.audio.play('ui'); this.startJourney(last!.city); },
+      canContinue: !!(lj || lm),
+      continueLabel: lj ? `${lj.name} · ${lj.coins} Coins · Trust ${trustLevel(lj.trust)}` : lm ? `${lm.name} the mole · ${lm.coins} Coins` : '',
+      onContinue: () => { this.audio.play('ui'); if (lm) this.startMole(last!.city); else this.startJourney(last!.city); },
       onNew: () => { this.audio.play('ui'); this.swap('choose'); },
       onSettings: () => { this.settingsBack = () => this.swap('title'); this.openSettings(); },
     });
-    this.screens.choose ??= chooseScreen(() => { this.audio.play('ui'); this.swap('name'); }, () => this.swap('title'));
+    this.screens.choose ??= chooseScreen((a) => { this.audio.play('ui'); this.swap(a === 'mole' ? 'molename' : 'name'); }, () => this.swap('title'));
+    this.screens.molename ??= moleNameScreen((name) => { this.audio.play('ui'); this.newMoleJourney(name); }, () => this.swap('choose'));
     const full = this.saves.root.cities.length >= 3 && this.saves.root.cities.every((c) => c.journeys.pelican);
     this.screens.name ??= nameScreen((c) => this.newJourney(c.name, c.variant, c.accessory), () => this.swap('choose'), (c) => this.d.pelican.setLook(c.variant, c.accessory));
     this.screens.pause ??= pauseScreen({
       onResume: () => this.resume(),
-      onUpgrades: () => this.openUpgrades(),
-      onJournal: () => this.openJournal(),
+      onUpgrades: () => (this.mole ? this.openMoleUpgrades() : this.openUpgrades()),
+      onJournal: () => (this.mole ? this.openMoleJournal() : this.openJournal()),
       onSettings: () => { this.settingsBack = () => this.swap('pause'); this.openSettings(); },
       onQuit: async () => { await this.save(); this.swap(null); this.showTitle(); },
     });
@@ -283,6 +292,68 @@ export class Game {
     this.saves.autosave(city, 'pelican');
   }
 
+  // ------------------------------------------------------------------ the mole
+  private newMoleJourney(name: string) {
+    const cs = this.saves.root.cities, last = this.saves.root.last;
+    // join the City you last played if it has no mole yet, else any City without one
+    let city = last && cs[last.city] && !cs[last.city].journeys.mole ? last.city : cs.findIndex((c) => !c.journeys.mole);
+    if (city < 0) city = cs.length < 3 ? this.saves.newCity() : cs.reduce((a, c) => (c.created < cs[a].created ? c.id : a), 0);
+    cs[city].journeys.mole = newMole(name);
+    this.startMole(city);
+  }
+
+  private startMole(city: number) {
+    this.endMole();
+    this.city = city;
+    this.j = null;
+    const mj = this.saves.root.cities[city].journeys.mole!;
+    this.flight.body.visible = false;
+    this.village.root.visible = false;
+    this.biscuit.group.visible = false;
+    this.marketBeacon.setAlpha(0);
+    this.mole = new MoleGame({
+      scene: this.d.scene, camera: this.d.camera, input: this.input, hud: this.hud, audio: this.audio, harbor: this.d.harbor,
+      save: () => { void this.save(); },
+      setSurface: (v) => this.d.setSurface(v),
+      quit: () => { void this.save().then(() => { this.swap(null); this.showTitle(); }); },
+    }, mj);
+    this.swap(null);
+    this.state = 'play';
+    this.hud.setVisible(true);
+    this.input.setVisible(true);
+    this.saves.autosave(city, 'mole');
+  }
+
+  private endMole() {
+    if (!this.mole) return;
+    this.mole.dispose();
+    this.mole = null;
+    this.flight.body.visible = true;
+    this.village.root.visible = true;
+    this.biscuit.group.visible = true;
+  }
+
+  private openMoleJournal() {
+    const m = this.mole!, j = m.j, st = j.story;
+    const step = (t: string, done: boolean) => `<p class="obj${done ? ' done' : ''}">${done ? '✓' : '○'} ${esc(t)}</p>`;
+    const vals = Object.entries(j.items).filter(([k, n]) => n > 0 && ITEMS[k]).map(([k, n]) => `${ITEMS[k].icon} ${ITEMS[k].name} ×${n}`).join(', ');
+    this.screens.journal.q('.body').innerHTML = `
+      <p><b>${esc(j.name)}</b>, a mole of Old Town</p>
+      <h3>Chapter ${j.chapter}: ${j.chapter === 1 ? 'Nobody' : 'Under the streets'}</h3>
+      ${j.chapter === 1 ? step(`Dig 8 metres of tunnel (${Math.min(8, Math.floor(st.dug ?? 0))}/8)`, (st.dug ?? 0) >= 8) + step(`Eat 5 worms (${Math.min(5, st.worms ?? 0)}/5)`, (st.worms ?? 0) >= 5) + step("Sell a find at Biscuit's cellar hatch", !!st.sold) : '<p>More of the mole\'s story arrives in the next update. Keep digging: worms keep you going and Biscuit buys anything shiny.</p>'}
+      <h3>Your pockets</h3>
+      <p><small>${esc(vals || 'Empty')}</small></p>
+      <p>${Math.floor(st.dug ?? 0)} m dug · ${st.worms ?? 0} worms eaten · ${j.coins} Coins</p>
+      <h3>How to dig</h3>
+      <p><small>Hold Dig to tunnel the way your snout points. Drag to steer, up and down too. Loam near the top is quick, clay is slower and gravel slowest. Hold Sense to feel worms (pink) and lost things (gold) through the dirt. Eat worms or you will faint and wake up in your nest, a few finds lighter.</small></p>`;
+    this.swap('journal');
+  }
+
+  private openMoleUpgrades() {
+    this.screens.upgrades.q('.body').innerHTML = `<p class="fine">Mole upgrades (claws, belly, nose and pack) open in chapter 2, coming in the next update. Save up your Coins.</p>`;
+    this.swap('upgrades');
+  }
+
   pause() {
     if (this.state !== 'play') return;
     if (this.cine >= 0) return;
@@ -299,6 +370,7 @@ export class Game {
   }
 
   async save() {
+    if (this.mole) { this.mole.snapshot(); await this.saves.autosave(this.city, 'mole'); return; }
     if (!this.j) return;
     this.j.hour = this.d.getHour();
     await this.saves.autosave(this.city, 'pelican');
@@ -836,6 +908,13 @@ export class Game {
     if (this.state === 'paused' && this.input.takePause() && this.screens.pause.open) { this.resume(); return; }
     if (this.state === 'menu' && this.j && this.input.takePause() && this.screens.market.open) { this.closeMarket(); return; }
     if (this.state !== 'play') return;
+    if (this.mole) {
+      if (this.mole.menuOpen) return;
+      this.input.update();
+      if (this.input.state.pause) { this.pause(); return; }
+      this.input.setAction(this.mole.update(dt));
+      return;
+    }
     if (this.cine >= 0) { this.updateFlyby(dt); return; }
     if (this.slow > 0) { this.slow -= dt; dt *= 0.3; }
     const inp = this.input;
