@@ -10,7 +10,7 @@ import {
 import { float, vec3, mix, uniform, hash, positionWorld, floor, smoothstep, texture, uv, color, attribute, instanceIndex, time, sin } from 'three/tsl';
 import { makePBR, Tex } from '../render/materials';
 import { box, piling, placed, merge, ropeCurvePoints, hull, worldUV } from './geo';
-import { mulberry32 } from '../render/texgen';
+import { mulberry32, PNoise } from '../render/texgen';
 import { uDaylight, uWetness } from '../render/uniforms';
 import type { Preset } from '../core/quality';
 
@@ -514,30 +514,57 @@ export class Harbor {
 
   // ------------------------------------------------------------------ skyline
   private buildSkyline() {
-    // Far shore across the harbour: low hills and a town, mostly silhouettes in haze.
+    // Far shore across the harbour: layered ridges that read through the haze,
+    // with a low town along the waterline. Heights come from periodic noise.
+    const N = new PNoise(91);
+    const layers = [
+      { z: 430, h: 34, base: -2, col: [0.10, 0.13, 0.09], freq: 6 },
+      { z: 620, h: 70, base: -4, col: [0.12, 0.15, 0.12], freq: 4 },
+      { z: 900, h: 120, base: -6, col: [0.15, 0.17, 0.16], freq: 3 },
+    ];
+    for (const L of layers) {
+      const seg = 220, width = 2600;
+      const pos: number[] = [], idx: number[] = [];
+      for (let i = 0; i <= seg; i++) {
+        const u = i / seg;
+        const x = (u - 0.5) * width;
+        const n = N.fbm(u, L.z / 1000, L.freq, 1, 5) * 0.5 + 0.5;
+        const ridge = Math.pow(n, 1.6) * L.h + 6;
+        const zj = L.z + N.noise(u * 9, 3, 9, 8) * 30;
+        pos.push(x, L.base, zj - 40, x, ridge, zj);
+      }
+      for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      const g = new BufferGeometry();
+      g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const m = new MeshStandardNodeMaterial({ roughness: 1, side: DoubleSide });
+      m.colorNode = vec3(...L.col).mul(mix(float(0.75), float(1.1), hash(floor(positionWorld.x.mul(0.08)))));
+      const mesh = new Mesh(g, m);
+      mesh.castShadow = false; mesh.receiveShadow = false;
+      this.root.add(mesh);
+    }
+    // waterfront town on the near ridge
     const r = this.rnd;
-    const hillMat = new MeshStandardNodeMaterial({ roughness: 1 });
-    hillMat.colorNode = mix(vec3(0.16, 0.2, 0.14), vec3(0.24, 0.26, 0.2), hash(floor(positionWorld.x.mul(0.05))));
-    const hills: BufferGeometry[] = [];
-    for (let i = 0; i < 18; i++) {
-      const x = -700 + i * 85 + r() * 40;
-      hills.push(placed(new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), [x, -2, 520 + r() * 80], [0, 0, 0], [90 + r() * 80, 25 + r() * 45, 60]));
+    const blocks: BufferGeometry[] = [], roofs: BufferGeometry[] = [];
+    for (let i = 0; i < 140; i++) {
+      const x = -700 + r() * 1400;
+      const w = 6 + r() * 10, d = 6 + r() * 8, h = 5 + Math.pow(r(), 4) * 26;
+      const z = 418 + r() * 22;
+      blocks.push(placed(new BoxGeometry(w, h, d), [x, h / 2 - 0.5, z]));
+      if (h < 14) roofs.push(placed(new ConeGeometry(Math.max(w, d) * 0.62, 3, 4, 1), [x, h + 1.0, z], [0, Math.PI / 4, 0], [w / Math.max(w, d), 1, d / Math.max(w, d)]));
     }
-    this.root.add(new Mesh(merge(hills), hillMat));
-    const townMat = this.windowMaterialFar();
-    const blocks: BufferGeometry[] = [];
-    for (let i = 0; i < 80; i++) {
-      const x = -400 + r() * 800, h = 6 + Math.pow(r(), 3) * 60;
-      blocks.push(placed(new BoxGeometry(8 + r() * 14, h, 8 + r() * 10), [x, h / 2, 470 + r() * 40]));
-    }
-    this.root.add(new Mesh(merge(blocks), townMat));
+    this.root.add(new Mesh(merge(blocks), this.windowMaterialFar()));
+    const rm = new MeshStandardNodeMaterial({ roughness: 0.9 });
+    rm.colorNode = mix(vec3(0.16, 0.08, 0.06), vec3(0.12, 0.12, 0.13), hash(floor(positionWorld.x.mul(0.1))));
+    this.root.add(new Mesh(merge(roofs), rm));
   }
 
   windowMaterialFar() {
     const m = new MeshStandardNodeMaterial({ roughness: 0.8 });
     const cell = floor(positionWorld.mul(vec3(0.5, 0.33, 0.5)));
     const h = hash(cell.x.add(cell.y.mul(31)).add(cell.z.mul(7)));
-    m.colorNode = mix(vec3(0.33, 0.33, 0.32), vec3(0.5, 0.47, 0.42), hash(floor(positionWorld.x.mul(0.1))));
+    m.colorNode = mix(vec3(0.35, 0.33, 0.3), vec3(0.55, 0.5, 0.42), hash(floor(positionWorld.x.mul(0.1)))).mul(0.6);
     m.emissiveNode = vec3(1.0, 0.7, 0.4).mul(smoothstep(0.82, 0.86, h)).mul(this.uNight).mul(1.6);
     return m;
   }
