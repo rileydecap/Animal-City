@@ -66,9 +66,10 @@ export class HUD {
 
   setVisible(v: boolean) { this.root.hidden = !v; }
 
-  goal(text: string) {
+  goal(text: string, flash = true) {
     if (this.goalEl.textContent === text) return;
     this.goalEl.textContent = text;
+    if (!flash) { this.goalT = 0; return; }
     this.goalEl.parentElement!.classList.remove('flash');
     void this.goalEl.offsetWidth;
     this.goalEl.parentElement!.classList.add('flash');

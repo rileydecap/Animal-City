@@ -149,6 +149,8 @@ async function boot() {
       scene, camera, canvas, harbor, pelican, waterH,
       getQuality: () => loadQualitySetting(),
       setQuality: (q) => { saveQualitySetting(q); applyPreset(q === 'auto' ? autoPreset(isWebGPU) : q); },
+      getHour: () => env.hour,
+      setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
     });
     if (params.has('debug')) document.body.classList.add('debug');
   }

@@ -52,7 +52,9 @@ export class EnvironmentState {
     this.computeSun();
 
     const b = this.lastBake;
-    if (Math.abs(b.hour - this.hour) > 0.08 || Math.abs(b.fog - this.fog) > 0.05 || Math.abs(b.rain - this.rain) > 0.05) {
+    // re-bake often around dawn and dusk when the sky changes fast, rarely otherwise
+    const h = this.hour, fast = (h > 4.5 && h < 8) || (h > 17 && h < 21);
+    if (Math.abs(b.hour - this.hour) > (fast ? 0.08 : 0.3) || Math.abs(b.fog - this.fog) > 0.05 || Math.abs(b.rain - this.rain) > 0.05) {
       b.hour = this.hour; b.fog = this.fog; b.rain = this.rain;
       this.skyVersion++;
     }

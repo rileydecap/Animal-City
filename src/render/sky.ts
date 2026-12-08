@@ -172,9 +172,9 @@ export class SkySystem {
     this.bakeCooldown = 0.5;
     // Render the sky domes alone into a PMREM for image-based lighting.
     const parents = [this.sky, this.night, this.haze].map((o) => { this.envScene.add(o); return o; });
-    const rt = this.pmrem.fromScene(this.envScene, 0, 1, SKY_R * 2);
+    // reuse the same target: a fresh one every re-bake churns GPU memory on phones
+    const rt = this.pmrem.fromScene(this.envScene, 0, 1, SKY_R * 2, this.envRT ? { renderTarget: this.envRT } : {});
     for (const o of parents) this.scene.add(o);
-    if (this.envRT) this.envRT.dispose();
     this.envRT = rt;
     this.scene.environment = rt.texture;
     // Keep the ambient bright enough in deep night to read silhouettes.

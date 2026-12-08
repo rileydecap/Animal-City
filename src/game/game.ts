@@ -24,6 +24,7 @@ export const UPGRADES = {
   wings: { name: 'Stronger wings', what: 'Climb faster and fly a little quicker.', costs: [150, 400, 900] },
   lungs: { name: 'Better lungs', what: 'More stamina for long flights.', costs: [120, 350, 800] },
   pouch: { name: 'Bigger pouch', what: 'Carry more fish (2, then 4, then 6).', costs: [200, 500] },
+  lamp: { name: 'Headlamp', what: 'A little brass lamp for night flights: night fares +75% instead of +25%.', costs: [1200] },
   nest: { name: 'Village', what: 'Grow the pelican village on the old pier.', costs: [100, 300, 700], tiers: ['A proper nest and the Pelican Air sign', 'A launch deck at the end of the pier', 'A smokehouse: land at home for a free snack'] },
 } as const;
 type UpKey = keyof typeof UPGRADES;
@@ -32,6 +33,7 @@ export interface GameDeps {
   scene: Scene; camera: PerspectiveCamera; canvas: HTMLCanvasElement; harbor: Harbor; pelican: Pelican;
   waterH(x: number, z: number): number;
   getQuality(): QualitySetting; setQuality(q: QualitySetting): void;
+  getHour(): number; setHour(h: number): void;
 }
 
 export class Game {
@@ -157,6 +159,7 @@ export class Game {
     this.city = city;
     this.j = this.saves.root.cities[city].journeys.pelican!;
     this.j.earnedToday = 0;
+    if (this.j.hour !== undefined) this.d.setHour(this.j.hour);
     this.d.pelican.setLook(this.j.look.variant, this.j.look.accessory);
     this.applyUpgrades();
     const places = buildPlaces(this.d.harbor);
@@ -164,14 +167,15 @@ export class Game {
     this.jobs?.dispose();
     this.jobs = new Jobs(this.d.scene, places, this.j, {
       say: (t, at, who) => this.hud.say(t, at, who),
-      goal: (t) => this.hud.goal(t),
+      goal: (t, fl) => this.hud.goal(t, fl),
       paid: (b, t, n, tr) => { this.chase.closeUp = 2.5; this.hud.paid(b, t, n, tr); this.refreshHud(); this.story?.poke(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
-      levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(['', 'Animals start waving you down', 'Regulars come to you. Fares +25%', 'Favorite! Fares +75%. Rush jobs pay double', 'Legend! Fares doubled. The whole city knows you'][lvl - 1]); },
+      levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(['', 'Animals start waving you down', 'Regulars come to you. Fares +25%. Rush jobs open with the booking board', 'Favorite! Fares +75%', 'Legend! Fares doubled. The whole city knows you'][lvl - 1]); },
       delivered: (info) => this.story?.onDelivered(info),
       isNight: () => this.isNight(),
       boardOpen: () => (this.j?.story.c2 ?? 0) >= 4,
+      nightMul: () => ((this.j?.upgrades.lamp ?? 0) >= 1 ? 1.75 : 1.25),
     });
     this.jobs.start();
     this.story?.dispose();
@@ -216,6 +220,7 @@ export class Game {
 
   async save() {
     if (!this.j) return;
+    this.j.hour = this.d.getHour();
     await this.saves.autosave(this.city, 'pelican');
   }
 
@@ -231,7 +236,7 @@ export class Game {
   }
 
   /** Night by the sky clock: the environment's hour is read through the camera layer hook. */
-  isNight() { const h = (window as any).__ac?.env?.hour ?? 12; return h < 5.6 || h > 20; }
+  isNight() { const h = this.d.getHour(); return h < 5.6 || h > 20; }
 
   private fishCap() { return [2, 4, 6][this.j!.upgrades.pouch]; }
 
@@ -437,6 +442,10 @@ export class Game {
     const atMarket = grounded && this.flight.perchedOn?.name === 'quay' && Math.hypot(this.flight.pos.x - this.marketPos.x, this.flight.pos.z - this.marketPos.z) < 10;
     if (!label) {
       if (atMarket) { label = 'Open the market'; if (inp.state.action) this.openMarket(); }
+      else if (this.flight.mode === 'perched' && !carrying && j.chapter === 3 && !(j.story.night >= 1) && !this.isNight() && this.village.isHome(this.flight.pos)) {
+        label = 'Rest until dusk';
+        if (inp.state.action) { this.d.setHour(20.15); this.hud.banner('Dusk', 'You rested at the nest'); this.save(); }
+      }
       else if (j.fish > 0 && this.flight.stamina < this.flight.staminaMax * 0.7) {
         label = 'Eat a fish';
         if (inp.state.action) { j.fish--; this.flight.stamina = this.flight.staminaMax; this.hud.toast('Gulp. Stamina full'); this.audio.play('pickup'); this.save(); }

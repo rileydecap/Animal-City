@@ -143,7 +143,8 @@ export class Story {
     if (j.chapter === 3) return [
       ['Become a Favorite (150 trust)', trustLevel(j.trust) >= 4],
       [`Deliver 3 rush jobs on time (${Math.min(3, j.story.rush ?? 0)}/3)`, (j.story.rush ?? 0) >= 3],
-      ['Fly a passenger at night', (j.story.night ?? 0) >= 1],
+      ['Buy the headlamp for night flights (Upgrades)', (j.upgrades.lamp ?? 0) >= 1],
+      ['Fly a passenger at night (rest at your nest to wait for dark)', (j.story.night ?? 0) >= 1],
       ['Story flight: a mouse with something to tell you', (j.story.c3 ?? 0) >= 2],
     ];
     return [['Chapter 4 arrives in the next update. Keep flying!', false]];
@@ -197,8 +198,8 @@ export class Story {
     if (info.night && !(st.night >= 1)) { st.night = 1; this.ui.toast('Chapter goal: night flight done'); }
     if (info.id === 'bartleby') {
       st.c3 = 2;
+      this.j.chapter = 4; // saved with this delivery; only the banner waits
       this.later(2500, () => {
-        this.j.chapter = 4;
         this.ui.banner('Greyline Developments', 'Chapter 3 complete');
         this.ui.sound('levelup');
         this.later(4200, () => this.ui.toast('Chapter 4: The boss arrives in the next update'));
@@ -213,6 +214,7 @@ export class Story {
 
   private checkCh3() {
     const j = this.j, st = j.story;
+    if (j.chapter === 3 && (st.c3 ?? 0) >= 2) j.chapter = 4; // older saves stuck after the story flight
     if (j.chapter !== 3) return;
     // the story passenger must always be somewhere: respawn him if he was dropped or the game reloaded
     if (st.c3 === 1 && this.hasJob && !this.hasJob('bartleby') && this.spawnStoryFlight && this.t > this.respawnAt) {
@@ -220,7 +222,7 @@ export class Story {
       this.spawnStoryFlight(BARTLEBY, 'north roof', 'old pier');
     }
     if ((st.c3 ?? 0) >= 1) return;
-    if (trustLevel(j.trust) >= 4 && (st.rush ?? 0) >= 3 && (st.night ?? 0) >= 1 && this.spawnStoryFlight) {
+    if (trustLevel(j.trust) >= 4 && (st.rush ?? 0) >= 3 && (st.night ?? 0) >= 1 && (j.upgrades.lamp ?? 0) >= 1 && this.spawnStoryFlight) {
       st.c3 = 1;
       this.spawnStoryFlight(BARTLEBY, 'north roof', 'old pier');
       this.ui.toast('Someone is waiting on the rooftops by the clock tower...');
@@ -261,7 +263,7 @@ export class Story {
         this.ui.banner('Booking board open', 'Chapter 2 complete');
         this.j.chapter = 3;
         this.later(3800, () => { this.ui.banner(`Chapter 3: ${CHAPTERS[2].title}`, 'Chapter 2 complete'); this.ui.sound('levelup'); });
-        this.later(7600, () => this.ui.toast('Rush jobs (red lights) pay double if you are quick'));
+        this.later(7600, () => this.ui.toast(trustLevel(this.j.trust) >= 3 ? 'Rush jobs (red lights) pay double if you are quick' : 'Become Trusted to unlock rush jobs'));
       }
       return `Build the booking board (${BOARD_COST})`;
     }

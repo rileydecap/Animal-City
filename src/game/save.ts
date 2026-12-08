@@ -9,7 +9,9 @@ export interface PelicanJourney {
   coins: number;
   earnedToday: number;
   trust: number;              // trust points; levels at 0 / 25 / 70
-  upgrades: { wings: number; lungs: number; pouch: number; nest: number };
+  upgrades: { wings: number; lungs: number; pouch: number; nest: number; lamp: number };
+  /** Time of day when last saved, so night isn't lost to a reload. */
+  hour?: number;
   regulars: Record<string, { rides: number; met: boolean }>;
   deliveries: number;
   fish: number;               // fish carried to sell
@@ -35,7 +37,7 @@ const empty = (): SaveRoot => ({ version: 1, cities: [], last: null });
 export function newPelican(name: string, variant = 0, accessory: PelicanJourney['look']['accessory'] = 'none'): PelicanJourney {
   return {
     name, look: { variant, accessory }, coins: 0, earnedToday: 0, trust: 0,
-    upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0 },
+    upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0, lamp: 0 },
     regulars: {}, deliveries: 0, fish: 0, tutorial: 0, playtime: 0, chapter: 1, story: {},
   };
 }

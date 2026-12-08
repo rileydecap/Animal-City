@@ -87,8 +87,10 @@ export interface JobUI {
   isNight?(): boolean;
   /** Is the booking board open? (rush jobs) */
   boardOpen?(): boolean;
+  /** Night fare multiplier (better with the headlamp). */
+  nightMul?(): number;
   say(text: string, at: Vector3, who?: string): void;
-  goal(text: string): void;
+  goal(text: string, flash?: boolean): void;
   paid(base: number, tip: number, note: string, trustDelta: number): void;
   toast(text: string): void;
   sound(name: 'pickup' | 'coin' | 'refuse' | 'drop' | 'levelup' | 'cheer' | 'scared'): void;
@@ -148,8 +150,8 @@ export class Jobs {
     this.scene.add(beacon.group);
     const dist = from.pos.distanceTo(to.pos);
     const lvl = trustLevel(this.j.trust);
-    const night = !!this.ui.isNight?.();
-    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 2 : 1) * (night ? 1.5 : 1));
+    const night = false; // decided at pickup
+    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 1.6 : 1));
     if (rush) beacon.setColor(0xff4a3a);
     const job: Job = { def, from, to, critter, beacon, state: 'waiting', asked: false, pay, comfort: 100, t: 0, tCarry: 0, lineCD: 0, thrillCD: 0, rush: rush ? Math.round(dist / 9 + 10) : 0, night };
     this.jobs.push(job);
@@ -228,7 +230,7 @@ export class Jobs {
       if (steep && !job.def.likesThrills) job.comfort -= 6 * dt;
       if (job.rush) {
         const left = Math.ceil(job.rush - job.tCarry);
-        this.ui.goal(left > 0 ? `Rush! ${left}s to ${job.to.short}` : `Late! Still fly to ${job.to.short}`);
+        this.ui.goal(left > 0 ? `Rush! ${left}s to ${job.to.short}` : `Late! Still fly to ${job.to.short}`, false);
       }
       this.destBeacon.group.position.copy(job.to.pos);
       this.destBeacon.setAlpha(this.guidance ? MathUtils.clamp(f.pos.distanceTo(job.to.pos) / 10 - 0.2, 0, 1) : 0);
@@ -283,10 +285,14 @@ export class Jobs {
     job.critter.group.visible = false;
     job.beacon.setAlpha(0);
     this.ui.sound('pickup');
-    this.timers.push(window.setTimeout(() => this.ui.say(pick(job.def.lines.pick), f.pos, job.def.name), 1400));
+    job.night = !!this.ui.isNight?.();
+    if (job.night) job.pay = Math.round(job.pay * (this.ui.nightMul?.() ?? 1.25));
+    // story passengers say everything they came to say; others pick one line
+    const lines = job.def.story ? job.def.lines.pick : [pick(job.def.lines.pick)];
+    lines.forEach((l, i) => this.timers.push(window.setTimeout(() => this.ui.say(l, f.pos, job.def.name), 1400 + i * 3600)));
     this.ui.goal(job.rush ? `Rush! ${job.rush}s to ${job.to.short}` : `Fly ${job.def.regular || job.def.story ? job.def.name : 'your passenger'} to ${job.to.label}`);
-    if (job.rush) this.ui.toast(`Rush job: double fare if you make it in ${job.rush}s`);
-    else if (job.night) this.ui.toast('Night flight: +50% fare');
+    if (job.rush) this.ui.toast(`Rush job: bonus fare if you make it in ${job.rush}s`);
+    else if (job.night) this.ui.toast(`Night flight: +${Math.round(((this.ui.nightMul?.() ?? 1.25) - 1) * 100)}% fare`);
     if (this.j.tutorial < 99) this.j.tutorial = 4;
     const reg = this.j.regulars[job.def.id];
     if (job.def.regular && !reg) this.j.regulars[job.def.id] = { rides: 0, met: true };
