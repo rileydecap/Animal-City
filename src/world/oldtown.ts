@@ -19,6 +19,10 @@ import { QUAY_Y, type Harbor } from './harbor';
 const G = QUAY_Y; // Old Town sits level with the quay street
 export const SQUARE = new Vector3(0, G, -100);
 export const TOWER = new Vector3(0, G, -130);
+/** Street lamp heads (x, z): the lamps themselves and the light pools they cast at night. */
+/** Shopfront glass (x, z) on the square. */
+const SHOPS: Array<[number, number]> = [[-22.3, -84], [-22.3, -94], [-22.3, -104], [22.3, -84], [22.3, -95], [22.3, -106]];
+const LAMPS: Array<[number, number]> = [[-20, -84], [20, -84], [-20, -116], [20, -116], [-4.5, -70], [4.5, -78], [0, -108], [-10, -100], [12, -96]];
 
 type Face = 0 | 1 | 2 | 3; // facade faces +z, +x, -z, -x (rotation steps of 90°)
 
@@ -63,8 +67,8 @@ export class OldTown {
   }
 
   /** Each window pane gets one random number in its UVs, so it lights up whole at night. */
-  private pushWin(g: BufferGeometry) {
-    const r = this.rnd(), uvA = g.attributes.uv;
+  private pushWin(g: BufferGeometry, alwaysLit = false) {
+    const r = alwaysLit ? 0.92 + this.rnd() * 0.07 : this.rnd(), uvA = g.attributes.uv;
     for (let i = 0; i < uvA.count; i++) uvA.setXY(i, r, r);
     this.winGeo.push(g);
   }
@@ -80,11 +84,27 @@ export class OldTown {
     return m;
   }
 
+  /** Warm lamplight pools at night: the surface's own albedo lit by every street lamp nearby. */
+  private lampGlow(m: any, strength = 1) {
+    let pool: any = float(0);
+    for (const [x, z] of LAMPS) {
+      const d = positionWorld.sub(vec3(x, G + 4.2, z)).length();
+      pool = pool.add(smoothstep(9, 0.5, d).pow(2));
+    }
+    // shop windows spill light onto the pavement in front of them
+    for (const [x, z] of SHOPS) {
+      const d = positionWorld.sub(vec3(x, G + 1.6, z)).length();
+      pool = pool.add(smoothstep(5.5, 0.5, d).pow(2).mul(0.6));
+    }
+    m.emissiveNode = m.colorNode.mul(vec3(1.0, 0.6, 0.28)).mul(pool.min(1.4)).mul(this.harbor.uNight).mul(2.6 * strength);
+    return m;
+  }
+
   // ------------------------------------------------------------------ ground
   private ground() {
     // cobbled streets from the back of the quay to the edge of the city
     const x0 = -110, x1 = 110, z0 = -260, z1 = -66;
-    const cob = makePBR(Tex.cobble(), { repeat: [1, 1], porosity: 0.3, puddles: true });
+    const cob = this.lampGlow(makePBR(Tex.cobble(), { repeat: [1, 1], porosity: 0.3, puddles: true }));
     const g = worldUV(new BoxGeometry(x1 - x0, 6, z1 - z0), 1 / 1.7, new Vector3((x0 + x1) / 2, G - 3, (z0 + z1) / 2));
     const m = new Mesh(g, cob);
     m.position.set((x0 + x1) / 2, G - 3, (z0 + z1) / 2);
@@ -104,7 +124,7 @@ export class OldTown {
       this.solid('city', cx - w / 2, -4, cz - d / 2, cx + w / 2, G, cz + d / 2);
     }
     // the square: big pale granite flags laid inside a kerb
-    const flags = makePBR(Tex.stone(), { repeat: [1, 1], tint: 0xd8d0c2, porosity: 0.3, puddles: true });
+    const flags = this.lampGlow(makePBR(Tex.stone(), { repeat: [1, 1], tint: 0xd8d0c2, porosity: 0.3, puddles: true }));
     const sq = new Mesh(worldUV(new BoxGeometry(44, 0.1, 36), 1.05, new Vector3(SQUARE.x, G + 0.05, SQUARE.z)), flags);
     sq.position.set(SQUARE.x, G + 0.05, SQUARE.z);
     sq.receiveShadow = true;
@@ -241,11 +261,11 @@ export class OldTown {
     list.push(P(new BoxGeometry(W - 1.3, 0.6, 0.16), 0.6, 0.3, z + 0.08));
     // big display window, a recessed door at one end
     const winW = W - 3.2;
-    this.pushWin(P(new PlaneGeometry(winW, 2.4), 0.6, 1.85, z + 0.05));
+    this.pushWin(P(new PlaneGeometry(winW, 2.4), 0.6, 1.85, z + 0.05), true);
     for (let i = 0; i <= 3; i++) list.push(P(new BoxGeometry(0.08, 2.4, 0.1), 0.6 - winW / 2 + (i * winW) / 3, 1.85, z + 0.1));
     list.push(P(new BoxGeometry(winW, 0.08, 0.1), 0.6, 2.4, z + 0.1));
     this.darkGeo.push(P(new BoxGeometry(1.1, 2.8, 0.06), -W / 2 + 1.35, 1.4, z + 0.01));
-    this.pushWin(P(new PlaneGeometry(0.7, 1.4), -W / 2 + 1.35, 1.9, z + 0.05));
+    this.pushWin(P(new PlaneGeometry(0.7, 1.4), -W / 2 + 1.35, 1.9, z + 0.05), true);
     // sign board
     const tex = signTexture(s.sign, s.paint, s.ink);
     const sm = new MeshStandardNodeMaterial({ roughness: 0.55 });
@@ -606,7 +626,7 @@ export class OldTown {
   private lamps() {
     const iron = new MeshStandardNodeMaterial({ color: 0x14181a, roughness: 0.45, metalness: 0.8 });
     const g: BufferGeometry[] = [];
-    const spots = [[-20, -84], [20, -84], [-20, -116], [20, -116], [-4.5, -70], [4.5, -78], [0, -108]];
+    const spots = LAMPS.slice(0, 7);
     for (const [x, z] of spots) {
       g.push(placed(new CylinderGeometry(0.12, 0.16, 0.6, 10), [x, G + 0.3, z]));
       g.push(placed(new CylinderGeometry(0.05, 0.07, 3.6, 8), [x, G + 2.2, z]));
@@ -630,11 +650,12 @@ export class OldTown {
     const brickTints = [0xffffff, 0xd9b3a0, 0xb8a090];
     this.brickGeo.forEach((list, i) => {
       if (!list.length) return;
-      const m = new Mesh(merge(list), makePBR(Tex.brick(), { repeat: [1, 1], porosity: 0.5, tint: brickTints[i] }));
+      const m = new Mesh(merge(list), this.lampGlow(makePBR(Tex.brick(), { repeat: [1, 1], porosity: 0.5, tint: brickTints[i] }), 0.7));
       this.root.add(m);
     });
     const trim = makePBR(Tex.stone(), { repeat: [1, 1], porosity: 0.35 });
     trim.colorNode = trim.colorNode.mul(vec3(1.62, 1.5, 1.28)); // warm sandstone dressings
+    this.lampGlow(trim, 0.7);
     this.root.add(new Mesh(worldUV(merge(this.trimGeo), 0.6), trim));
     const frame = new MeshStandardNodeMaterial({ roughness: 0.5 });
     frame.colorNode = vec3(0.86, 0.85, 0.8).mul(float(1).sub(uWetness.mul(0.15)));
@@ -710,7 +731,11 @@ export class OldTown {
   /** Brick with a painted-on grid of sash windows: cheap detail for the far blocks. */
   private blockMaterial() {
     const m = makePBR(Tex.brick(), { repeat: [1, 1], porosity: 0.5, tint: 0xc8a898 });
-    const base = m.colorNode;
+    // each block gets its own facade: red brick, brown brick, cream render, grey render, dark stock brick
+    const bid = h11(floor(positionWorld.x.mul(1 / 11)).mul(3.1).add(floor(positionWorld.z.mul(1 / 11)).mul(17.7)));
+    const tintA = mix(vec3(1.0, 0.95, 0.9), vec3(0.62, 0.5, 0.42), smoothstep(0.2, 0.25, bid));
+    const render = mix(vec3(0.55, 0.5, 0.42), vec3(0.36, 0.37, 0.38), smoothstep(0.85, 0.9, bid));
+    const base = mix(m.colorNode.mul(tintA), render.mul(mx_noise_float(positionWorld.mul(0.6)).mul(0.08).add(0.95)), smoothstep(0.62, 0.66, bid));
     const along = mix(positionWorld.x, positionWorld.z, normalWorldGeometry.x.abs());
     const u = along.mul(1 / 2.6).fract(), v = positionWorld.y.sub(G).mul(1 / 3.1).fract();
     const side = float(1).sub(smoothstep(0.4, 0.6, normalWorldGeometry.y.abs()));
@@ -719,10 +744,10 @@ export class OldTown {
     // whole floors of a block light up together (no per-pixel hash: it shimmers at distance)
     const fl = floor(positionWorld.y.sub(G).mul(1 / 3.1));
     const blk = floor(positionWorld.x.mul(1 / 9)).add(floor(positionWorld.z.mul(1 / 9)).mul(17));
-    const lit = smoothstep(0.55, 0.6, fract(sin(fl.mul(3.7).add(blk.mul(0.61))).mul(4375.85)));
+    const lit = smoothstep(0.64, 0.68, fract(sin(fl.mul(3.7).add(blk.mul(0.61))).mul(4375.85)));
     m.colorNode = mix(base, vec3(0.03, 0.035, 0.04), win.mul(0.85));
     void sill;
-    m.emissiveNode = vec3(1.0, 0.66, 0.32).mul(win).mul(lit).mul(this.harbor.uNight).mul(0.9);
+    m.emissiveNode = vec3(1.0, 0.6, 0.28).mul(win).mul(lit).mul(this.harbor.uNight).mul(0.5);
     m.roughnessNode = mix(m.roughnessNode, float(0.1), win);
     return m;
   }
