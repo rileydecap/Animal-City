@@ -22,6 +22,7 @@ Use after any gameplay or visual change, before the reviewer pass.
 - Menus: `.hud-menu` opens pause; `.screen.pause [data-a=quit|journal|upgrades]`.
 
 ## Gotchas
-- A screenshot can time out if a step leaves the page busy; keep each run under ~100 s of steps.
+- A screenshot can time out (30 s) when a scene is heavy in SwiftShader: use `q=low` for gameplay checks and keep each run under ~100 s of steps. New materials compile on first sight, so the first frame after a scene change can take many seconds; warm them up at load (see `warm` in `src/mole/moleGame.ts`).
+- `ERR_CONNECTION_REFUSED`: the preview server died; start it again.
 - Teleporting leaves the camera lagging for ~1 s; wait before the shot.
 - Errors from the page are printed at the end; read them.
