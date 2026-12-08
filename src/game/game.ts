@@ -87,6 +87,8 @@ export class Game {
   shake = 0;
   /** Slow-motion seconds left (trust level-ups). */
   slow = 0;
+  private tiredT = 0;
+  private fullNote = false;
 
   async init() {
     await this.saves.load();
@@ -100,6 +102,11 @@ export class Game {
   }
 
   private showTitle() {
+    this.jobs?.dispose();
+    this.jobs = null;
+    this.marketBeacon.setAlpha(0);
+    this.flight.perch(this.d.harbor.perch, Math.PI, this.d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
+    this.titleT = 0;
     this.state = 'title';
     this.hud.setVisible(false);
     this.input.setVisible(false);
@@ -126,7 +133,7 @@ export class Game {
     this.screens.upgrades ??= listScreen('upgrades', 'Upgrades', () => this.swap(this.state === 'paused' ? 'pause' : null));
     this.screens.journal ??= listScreen('journal', 'Journal', () => this.swap('pause'));
     this.screens.settings ??= listScreen('settings', 'Settings', () => this.settingsBack());
-    this.screens.market ??= listScreen('market', 'Animal Market', () => { this.swap(null); this.state = 'play'; });
+    this.screens.market ??= listScreen('market', 'Animal Market', () => this.closeMarket());
     const note = this.screens.name.root.querySelector('.fullnote');
     if (full && !note) this.screens.name.q('.actions').insertAdjacentHTML('beforebegin', '<p class="fine fullnote">All 3 Cities have a pelican. Starting replaces the oldest one.</p>');
     if (!full) note?.remove();
@@ -156,7 +163,7 @@ export class Game {
       paid: (b, t, n, tr) => { this.hud.paid(b, t, n, tr); this.refreshHud(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
-      levelUp: (lvl, name) => { this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
+      levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
     });
     this.jobs.start();
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
@@ -284,6 +291,12 @@ export class Game {
     return 1 + ((day * 7919) % 5) * 0.1; // fish bonus 1.0..1.4, changes daily
   }
 
+  private closeMarket() {
+    this.swap(null);
+    this.state = 'play';
+    this.input.setVisible(true);
+  }
+
   private openMarket() {
     const s = this.screens.market;
     const render = () => {
@@ -309,6 +322,7 @@ export class Game {
     };
     render();
     this.state = 'menu';
+    this.input.setVisible(false);
     this.swap('market');
   }
 
@@ -365,6 +379,7 @@ export class Game {
       return;
     }
     if (this.state === 'paused' && this.input.takePause() && this.screens.pause.open) { this.resume(); return; }
+    if (this.state === 'menu' && this.j && this.input.takePause() && this.screens.market.open) { this.closeMarket(); return; }
     if (this.state !== 'play') return;
     if (this.slow > 0) { this.slow -= dt; dt *= 0.3; }
     const inp = this.input;
@@ -387,12 +402,12 @@ export class Game {
     }
     if (!label && grounded && j.tutorial >= 99 && this.flight.mode === 'perched') label = null;
     inp.setAction(label);
-    if (this.flight.stamina < 1 && this.flight.mode === 'flying' && !(this as any)._tiredT) { this.hud.toast('Out of breath: glide down and rest'); (this as any)._tiredT = 4; }
-    (this as any)._tiredT = Math.max(0, ((this as any)._tiredT ?? 0) - dt);
+    if (this.flight.stamina < 1 && this.flight.mode === 'flying' && !this.tiredT) { this.hud.toast('Out of breath: glide down and rest'); this.tiredT = 4; }
+    this.tiredT = Math.max(0, this.tiredT - dt);
 
     this.marketBeacon.setAlpha(j.fish > 0 && !this.jobs?.current ? MathUtils.clamp(this.flight.pos.distanceTo(this.marketPos) / 10 - 0.3, 0, 1) : 0);
-    if (j.fish >= this.fishCap() && !this.jobs?.current && !(this as any)._fullNote) { (this as any)._fullNote = true; this.hud.goal('Pouch full: sell your fish at the fish market (green light)'); }
-    if (j.fish < this.fishCap()) (this as any)._fullNote = false;
+    if (j.fish >= this.fishCap() && !this.jobs?.current && !this.fullNote) { this.fullNote = true; this.hud.goal('Pouch full: sell your fish at the fish market (green light)'); }
+    if (j.fish < this.fishCap()) this.fullNote = false;
     this.chase.update(dt, this.flight, innerWidth < innerHeight);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
@@ -404,6 +419,6 @@ export class Game {
     j.playtime += dt;
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }
-    void t; void MathUtils;
+    void t;
   }
 }

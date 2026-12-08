@@ -183,7 +183,7 @@ export class Flight {
     const s = this.perchedOn;
     if (s && inp.steerY > 0.35) {
       const nx = this.pos.x + Math.sin(this.yaw) * 1.4 * dt, nz = this.pos.z + Math.cos(this.yaw) * 1.4 * dt;
-      if (nx > s.min.x + 0.2 && nx < s.max.x - 0.2 && nz > s.min.z + 0.2 && nz < s.max.z - 0.2) {
+      if (nx > s.min.x + 0.2 && nx < s.max.x - 0.2 && nz > s.min.z + 0.2 && nz < s.max.z - 0.2 && !this.blocked(nx, nz, solidTop(s, nx) + 0.3, s)) {
         this.pos.x = nx; this.pos.z = nz;
         this.pos.y = solidTop(s, nx) + 0.24 + Math.abs(Math.sin(this.modeT * 9)) * 0.04;
       }
@@ -208,6 +208,15 @@ export class Flight {
     if (inp.flap && this.flapReleased && this.modeT > 0.4) this.takeOff();
     this.pelican.updateIdle(dt);
     this.sync(dt);
+  }
+
+  /** Would standing at (x, z) at height y put the bird inside another solid? */
+  private blocked(x: number, z: number, y: number, except: Solid | null) {
+    for (const s of this.solids) {
+      if (s === except) continue;
+      if (x > s.min.x - 0.2 && x < s.max.x + 0.2 && z > s.min.z - 0.2 && z < s.max.z + 0.2 && y < solidTop(s, x) && y > s.min.y) return true;
+    }
+    return false;
   }
 
   private groundBelow() {
@@ -238,6 +247,7 @@ export class Flight {
           to.x = MathUtils.clamp(to.x, s.min.x + 0.15, s.max.x - 0.15);
           to.z = MathUtils.clamp(to.z, s.min.z + 0.15, s.max.z - 0.15);
           to.y = solidTop(s, to.x);
+          if (this.blocked(to.x, to.z, to.y + 0.3, s)) to.set(p.x, top, p.z);
           this.land = { from: p.clone(), to, on: s, q, t: 0, yaw: this.yaw };
           this.mode = 'landing';
           this.modeT = 0;

@@ -38,15 +38,18 @@ export function newPelican(name: string, variant = 0, accessory: PelicanJourney[
   };
 }
 
+let dbP: Promise<IDBDatabase | null> | null = null;
 function openDB(): Promise<IDBDatabase | null> {
-  return new Promise((res) => {
+  return (dbP ??= new Promise((res) => {
     try {
       const r = indexedDB.open(DB, 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
       r.onsuccess = () => res(r.result);
       r.onerror = () => res(null);
+      r.onblocked = () => res(null);
+      setTimeout(() => res(null), 4000); // never hang the game on storage
     } catch { res(null); }
-  });
+  }));
 }
 
 async function idbGet<T>(key: string): Promise<T | undefined> {

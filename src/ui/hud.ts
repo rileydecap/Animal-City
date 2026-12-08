@@ -180,7 +180,7 @@ export class HUD {
       v.copy(b.at).add(new Vector3(0, 0.7, 0)).project(cam);
       const off = v.z > 1;
       const x = Math.max(122, Math.min(w - 122, (v.x * 0.5 + 0.5) * w));
-      const y = Math.max(190, Math.min(h - 220, (-v.y * 0.5 + 0.5) * h));
+      const y = Math.max(300, Math.min(h - 220, (-v.y * 0.5 + 0.5) * h));
       b.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
       b.el.style.opacity = off ? '0' : String(Math.min(1, (b.life - b.t) * 3, b.t * 6));
     }

@@ -163,7 +163,7 @@ body.touch .hud-stamina { left: auto; right: 40px; bottom: calc(var(--safe-botto
 .bubble { position: absolute; left: 0; top: 0; max-width: 220px; padding: 8px 12px; border-radius: 14px; background: rgba(250,247,240,0.94); color: #1b1d1f; font: 500 13px/1.3 inherit; box-shadow: 0 4px 16px rgba(0,0,0,0.25); will-change: transform; }
 .bubble b { display: block; font-size: 11px; color: #b0571a; margin-bottom: 2px; }
 .bubble::after { content: ''; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent; border-top-color: rgba(250,247,240,0.94); border-bottom: 0; }
-.hud-pay { position: absolute; left: 50%; top: 32%; transform: translateX(-50%); text-align: center; text-shadow: 0 2px 8px rgba(0,0,0,0.5); }
+.hud-pay { position: absolute; left: 50%; top: calc(var(--safe-top) + 150px); transform: translateX(-50%); text-align: center; text-shadow: 0 2px 8px rgba(0,0,0,0.5); }
 .hud-pay b { display: block; font: 800 44px/1 inherit; color: #ffd27a; }
 .hud-pay span { display: block; margin-top: 6px; font-size: 13px; }
 .hud-pay small { display: block; margin-top: 4px; font-size: 12px; color: #ffd8a8; }

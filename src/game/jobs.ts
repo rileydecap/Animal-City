@@ -85,7 +85,10 @@ export class Jobs {
   private spawnCD = 2;
   private t = 0;
   current: Job | null = null;
+  private lastBird = new Vector3();
+  private hintUntil = 0;
   guidance = true;
+  private timers: number[] = [];
   touch = true;
 
   constructor(private scene: Scene, private places: Place[], private j: PelicanJourney, private ui: JobUI) {
@@ -95,6 +98,8 @@ export class Jobs {
   }
 
   dispose() {
+    this.timers.forEach(clearTimeout);
+    this.timers = [];
     for (const x of this.jobs) { this.scene.remove(x.critter.group); this.scene.remove(x.beacon.group); }
     this.scene.remove(this.destBeacon.group);
     this.jobs = [];
@@ -149,6 +154,7 @@ export class Jobs {
   /** First ride: Pip waits at the old pier nest. */
   start() {
     if (this.j.tutorial < 99) {
+      this.j.tutorial = 0;
       const pip = REGULARS[0];
       this.spawn(pip, this.place('old pier'), this.place('boat 1'));
       this.ui.goal('Hold Flap to take off');
@@ -163,6 +169,7 @@ export class Jobs {
   /** Returns the label for the action button, or null. */
   update(dt: number, f: Flight, action: boolean): string | null {
     this.t += dt;
+    this.lastBird.copy(f.pos);
     const lvl = trustLevel(this.j.trust);
     for (const job of this.jobs) {
       job.t += dt;
@@ -215,7 +222,7 @@ export class Jobs {
       this.spawnNext(f.pos);
       this.spawnCD = lvl >= 2 ? 6 : 10;
     }
-    if (this.j.tutorial >= 99 && !this.current && !label && this.jobs.length) {
+    if (this.j.tutorial >= 99 && !this.current && !label && this.jobs.length && this.t > this.hintUntil) {
       const nearest = this.jobs.filter((x) => x.state === 'waiting').sort((a, b) => a.from.pos.distanceTo(f.pos) - b.from.pos.distanceTo(f.pos))[0];
       if (nearest) this.ui.goal(`${nearest.def.regular ? nearest.def.name : nearest.def.name.replace(/^A/, 'A')} needs a ride at ${nearest.from.label}`);
     }
@@ -240,7 +247,7 @@ export class Jobs {
     job.critter.group.visible = false;
     job.beacon.setAlpha(0);
     this.ui.sound('pickup');
-    setTimeout(() => this.ui.say(pick(job.def.lines.pick), f.pos, job.def.name), 1400);
+    this.timers.push(window.setTimeout(() => this.ui.say(pick(job.def.lines.pick), f.pos, job.def.name), 1400));
     this.ui.goal(`Fly ${job.def.regular ? job.def.name : 'your passenger'} to ${job.to.label}`);
     if (this.j.tutorial < 99) this.j.tutorial = 4;
     const reg = this.j.regulars[job.def.id];
@@ -271,7 +278,9 @@ export class Jobs {
     this.ui.sound('coin');
     const after = trustLevel(this.j.trust);
     if (after > before) { this.ui.levelUp(after, TRUST_LEVELS[after - 1].name); this.ui.sound('levelup'); }
-    if (this.j.tutorial < 99) { this.j.tutorial = 99; setTimeout(() => this.ui.goal('Find your next passenger. Look for the orange lights'), 2500); }
+    if (this.j.tutorial < 99) { this.j.tutorial = 99; this.ui.goal('Nice! Find your next passenger: look for the orange lights'); }
+    else this.ui.goal(this.nextTrustHint());
+    this.hintUntil = this.t + 5;
     this.spawnCD = Math.min(this.spawnCD, 2);
   }
 
@@ -307,19 +316,26 @@ export class Jobs {
     this.ui.goal('Find another passenger');
     if (this.j.tutorial < 99) {
       // the first ride must always be possible: Pip swims back to the pier
-      setTimeout(() => {
+      this.timers.push(window.setTimeout(() => {
         this.remove(job);
         this.spawn(REGULARS[0], this.place('old pier'), this.place('boat 1'));
         this.j.tutorial = 2;
         this.ui.goal('Pip swam back to the old pier. Try again, gently');
-      }, 2500);
+      }, 2500));
     }
+  }
+
+  private nextTrustHint() {
+    const lvl = trustLevel(this.j.trust);
+    if (lvl >= 3) return 'Trusted! Regulars will find you. Look for orange lights';
+    const need = TRUST_LEVELS[lvl].at - this.j.trust;
+    return `${need} more trust to become ${TRUST_LEVELS[lvl].name}. Find your next passenger`;
   }
 
   /** Where the compass should point. */
   target(): { pos: Vector3; label: string } | null {
     if (this.current) return { pos: this.current.to.pos, label: this.current.to.short };
-    const w = this.jobs.filter((x) => x.state === 'waiting');
+    const w = this.jobs.filter((x) => x.state === 'waiting').sort((a, b) => a.from.pos.distanceToSquared(this.lastBird) - b.from.pos.distanceToSquared(this.lastBird));
     if (!w.length) return null;
     return { pos: w[0].from.pos, label: w[0].from.short };
   }
