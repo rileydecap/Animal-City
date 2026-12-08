@@ -15,3 +15,13 @@ Follow how the mole was added (`src/mole/`, `src/animals/mole.ts`). Plan milesto
 7. **HUD**: reuse `hud.goal/toast/banner/say/setCoins/update` (compass target, stamina ring). Extra bars go in an animal-specific div with a `body.<animal>` class; hide the trust bar there.
 8. Shared economy: reuse `ITEMS` (`src/game/items.ts`) and Biscuit; add item kinds rather than new systems.
 9. Test with the `play-test` skill (start, play, quit, Continue, start the pelican afterwards to catch leaks), then `reviewer-pass` and `publish-build`.
+
+## Adding a mode or area inside a journey (learned on the mole's market and sewer)
+- Give each mode (e.g. `'dig' | 'up' | 'down'`) its own `updateX(dt)`, camera rig and action label; switch with `enterX()/leaveX()` that also toggle a `body.<animal>-away` class (CSS hides buttons that mode doesn't use).
+- Keep the area's lights in a `lightRoot` that is always in the scene, with intensity 0 when inactive: adding/removing lights recompiles every shader (long hitch on phones).
+- **Shader warm-up**: show the hidden areas for the first ~3 frames, `await deps.compile()` (`renderer.compileAsync(scene, camera)`), then hide them. Otherwise the first visit freezes for seconds.
+- Additive glow sprites need `mrtNode = mrt({normal: vec4(0), velocity: vec4(0), metalrough: vec2(0)})` or AO draws a dark box around them.
+- Menus (shops, NPC deals) block the game: `game.update` calls `controller.idle(dt)` while `menuOpen` so animations keep running without input.
+- When the player dies/faints inside an area, start the faint before leaving the area so the respawn reads correctly.
+- Persist per-area story flags in `journey.story` (small numbers), and rebuild world changes (holes, breaches) from them on load.
+- The compass target should point back the way to unfinished goals ("Sewer", "Market") rather than to nothing.
