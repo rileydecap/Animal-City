@@ -22,7 +22,7 @@ export const fareMul = (lvl: number) => [1, 1, 1.25, 1.75, 2][lvl - 1] ?? 1;
 
 interface PassengerDef {
   id: string; name: string; kind: CritterKind; regular: boolean;
-  likesThrills: boolean; tipMul: number; tipNote?: string;
+  likesThrills: boolean; tipMul: number; tipNote?: string; cargo?: boolean;
   lines: { ask: string[]; pick: string[]; scared: string[]; thrill: string[]; bump: string[]; thanks: string[]; refuse: string[] };
   route?: [string, string];
   unlock: number; // trust level needed to show up
@@ -73,6 +73,11 @@ export const REGULARS: PassengerDef[] = [
   },
 ];
 
+/** Parcels for the cargo harness: no complaints, better pay, a small tip from the recipient. */
+const PARCELS: Array<Omit<PassengerDef, 'id' | 'route' | 'unlock' | 'regular'>> = [
+  { name: 'A parcel', kind: 'parcel', likesThrills: true, tipMul: 0.4, cargo: true, lines: { ask: ['(A parcel wrapped in fish paper. FRAGILE, says the label.)'], pick: ['(It rattles a little.)'], scared: [], thrill: [], bump: ['(Something inside goes clink.)'], thanks: ['The recipient waves a wing. Parcel delivered.'], refuse: [] } },
+  { name: 'A crate of figs', kind: 'parcel', likesThrills: true, tipMul: 0.4, cargo: true, lines: { ask: ['(A crate of figs for the café. It smells wonderful.)'], pick: ['(You resist eating one.)'], scared: [], thrill: [], bump: ['(A fig falls out. Probably fine.)'], thanks: ['Delivered. Somebody shouts thank you from a window.'], refuse: [] } },
+];
 const RANDOMS: Array<Omit<PassengerDef, 'id' | 'route' | 'unlock' | 'regular'>> = [
   { name: 'A hedgehog', kind: 'hedgehog', likesThrills: false, tipMul: 1, lines: { ask: ['Excuse me, can you take me across?'], pick: ['Prickles in. Ready.'], scared: ['Eek!'], thrill: [], bump: COMMON.bump, thanks: ['Thanks, bird!'], refuse: COMMON.refuse } },
   { name: 'A squirrel', kind: 'squirrel', likesThrills: true, tipMul: 1.1, lines: { ask: ['Hey! Hey! You fly? Take me!'], pick: ['Fast please!'], scared: [], thrill: ['Yesss!', 'Faster!'], bump: COMMON.bump, thanks: ['Again tomorrow!'], refuse: ['Nah, you look slow.'] } },
@@ -89,6 +94,11 @@ export interface JobUI {
   boardOpen?(): boolean;
   /** Night fare multiplier (better with the headlamp). */
   nightMul?(): number;
+  /** Fare and tip multipliers from gear (gold saddle, leather saddle). */
+  payMul?(): number;
+  tipMul?(): number;
+  /** Cargo harness owned: parcels appear on the job board. */
+  cargo?(): boolean;
   say(text: string, at: Vector3, who?: string): void;
   goal(text: string, flash?: boolean): void;
   paid(base: number, tip: number, note: string, trustDelta: number): void;
@@ -151,7 +161,7 @@ export class Jobs {
     const dist = from.pos.distanceTo(to.pos);
     const lvl = trustLevel(this.j.trust);
     const night = false; // decided at pickup
-    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 1.6 : 1));
+    const pay = Math.round((5 + dist * 0.12) * fareMul(lvl) * (rush ? 1.6 : 1) * (def.cargo ? 1.5 : 1));
     if (rush) beacon.setColor(0xff4a3a);
     const job: Job = { def, from, to, critter, beacon, state: 'waiting', asked: false, pay, comfort: 100, t: 0, tCarry: 0, lineCD: 0, thrillCD: 0, rush: rush ? Math.round(dist / 9 + 10) : 0, night };
     this.jobs.push(job);
@@ -180,8 +190,9 @@ export class Jobs {
     const from = pool[Math.floor(Math.random() * pool.length)];
     const dests = this.places.filter((p) => p !== from && p.pos.distanceTo(from.pos) > 18);
     const to = dests[Math.floor(Math.random() * dests.length)];
-    const r = RANDOMS[Math.floor(Math.random() * RANDOMS.length)];
-    const rush = lvl >= 3 && !!this.ui.boardOpen?.() && from.pos.distanceTo(to.pos) > 30 && Math.random() < 0.3;
+    const cargo = !!this.ui.cargo?.() && Math.random() < 0.3;
+    const r = cargo ? PARCELS[Math.floor(Math.random() * PARCELS.length)] : RANDOMS[Math.floor(Math.random() * RANDOMS.length)];
+    const rush = !cargo && lvl >= 3 && !!this.ui.boardOpen?.() && from.pos.distanceTo(to.pos) > 30 && Math.random() < 0.3;
     this.spawn({ ...r, id: `r${Math.random()}`, regular: false, unlock: 1, name: rush ? r.name.replace(/^A /, 'A hurried ') : r.name }, from, to, rush);
   }
 
@@ -269,7 +280,7 @@ export class Jobs {
 
   private tryPickup(job: Job, f: Flight) {
     const lvl = trustLevel(this.j.trust);
-    const refuseChance = job.def.regular ? 0 : lvl === 1 ? 0.3 : lvl === 2 ? 0.12 : 0.03;
+    const refuseChance = job.def.regular || job.def.cargo ? 0 : lvl === 1 ? 0.3 : lvl === 2 ? 0.12 : 0.03;
     if (!job.asked) {
       job.asked = true;
       if (Math.random() < refuseChance) {
@@ -290,7 +301,7 @@ export class Jobs {
     // story passengers say everything they came to say; others pick one line
     const lines = job.def.story ? job.def.lines.pick : [pick(job.def.lines.pick)];
     lines.forEach((l, i) => this.timers.push(window.setTimeout(() => this.ui.say(l, f.pos, job.def.name), 1400 + i * 3600)));
-    this.ui.goal(job.rush ? `Rush! ${job.rush}s to ${job.to.short}` : `Fly ${job.def.regular || job.def.story ? job.def.name : 'your passenger'} to ${job.to.label}`);
+    this.ui.goal(job.rush ? `Rush! ${job.rush}s to ${job.to.short}` : `Fly ${job.def.regular || job.def.story ? job.def.name : job.def.cargo ? job.def.name.replace(/^A /, 'the ') : 'your passenger'} to ${job.to.label}`);
     if (job.rush) this.ui.toast(`Rush job: bonus fare if you make it in ${job.rush}s`);
     else if (job.night) this.ui.toast(`Night flight: +${Math.round(((this.ui.nightMul?.() ?? 1.25) - 1) * 100)}% fare`);
     if (this.j.tutorial < 99) this.j.tutorial = 4;
@@ -305,7 +316,8 @@ export class Jobs {
     const comfortK = MathUtils.clamp(job.comfort / 100, 0, 1.1);
     const onTime = !job.rush || job.tCarry <= job.rush;
     if (!onTime) job.pay = Math.round(job.pay / 2); // the rush premium is lost
-    const tip = Math.round(job.pay * 0.5 * comfortK * (0.5 + speedK * 0.5) * job.def.tipMul);
+    job.pay = Math.round(job.pay * (this.ui.payMul?.() ?? 1));
+    const tip = Math.round(job.pay * 0.5 * comfortK * (0.5 + speedK * 0.5) * job.def.tipMul * (job.def.cargo ? 1 : this.ui.tipMul?.() ?? 1));
     const trustDelta = Math.round(3 + comfortK * 3 + (job.def.regular ? 1 : 0));
     const before = trustLevel(this.j.trust);
     this.j.coins += job.pay + tip;
@@ -336,7 +348,7 @@ export class Jobs {
     const job = this.current;
     if (!job) return;
     job.comfort -= speed > 6 ? 30 : 12;
-    if (job.lineCD <= 0) { this.ui.say(pick(job.def.lines.bump), f.pos, job.def.name); job.lineCD = 2; }
+    if (job.lineCD <= 0 && job.def.lines.bump.length) { this.ui.say(pick(job.def.lines.bump), f.pos, job.def.name); job.lineCD = 2; }
     if (speed > 9) this.drop(f);
   }
 
@@ -344,7 +356,7 @@ export class Jobs {
     const job = this.current;
     if (!job) return;
     job.comfort -= 15;
-    if (job.lineCD <= 0) { this.ui.say(job.def.kind === 'frog' ? 'Refreshing, actually.' : 'I am SOAKED!', f.pos, job.def.name); job.lineCD = 2; }
+    if (job.lineCD <= 0 && !job.def.cargo) { this.ui.say(job.def.kind === 'frog' ? 'Refreshing, actually.' : 'I am SOAKED!', f.pos, job.def.name); job.lineCD = 2; }
   }
 
   /** Passenger falls out: they land safely in the water, but they're angry. */
@@ -357,7 +369,7 @@ export class Jobs {
     job.critter.group.position.set(f.pos.x, 0.05, f.pos.z);
     job.state = 'leaving'; job.t = 0;
     this.j.trust = Math.max(0, this.j.trust - 5);
-    this.ui.say('HEY! I can swim, but that is NOT the point!', job.critter.group.position, job.def.name);
+    this.ui.say(job.def.cargo ? '(The parcel bobs away on the tide.)' : 'HEY! I can swim, but that is NOT the point!', job.critter.group.position, job.def.name);
     this.ui.sound('drop');
     this.ui.toast('Passenger dropped. Trust −5');
     this.ui.goal('Find another passenger');

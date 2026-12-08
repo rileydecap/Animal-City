@@ -1,6 +1,8 @@
 // Saves: up to 3 Cities, each holding one journey per animal (design doc "Save system").
 // Stored as versioned JSON in IndexedDB, with the last 3 autosaves kept per journey.
 
+import type { CrewMember } from './crew';
+
 export type AnimalId = 'pelican' | 'mole' | 'dog';
 
 export interface PelicanJourney {
@@ -9,7 +11,9 @@ export interface PelicanJourney {
   coins: number;
   earnedToday: number;
   trust: number;              // trust points; levels at 0 / 25 / 70
-  upgrades: { wings: number; lungs: number; pouch: number; nest: number; lamp: number };
+  upgrades: { wings: number; lungs: number; pouch: number; nest: number; lamp: number; saddle: number; harness: number; goggles: number; gild: number; crewT: number };
+  /** Hired pelican pilots (Crew track). */
+  crew: CrewMember[];
   /** Time of day when last saved, so night isn't lost to a reload. */
   hour?: number;
   regulars: Record<string, { rides: number; met: boolean }>;
@@ -41,7 +45,7 @@ const empty = (): SaveRoot => ({ version: 1, cities: [], last: null });
 export function newPelican(name: string, variant = 0, accessory: PelicanJourney['look']['accessory'] = 'none'): PelicanJourney {
   return {
     name, look: { variant, accessory }, coins: 0, earnedToday: 0, trust: 0,
-    upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0, lamp: 0 },
+    upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0, lamp: 0, saddle: 0, harness: 0, goggles: 0, gild: 0, crewT: 0 }, crew: [],
     regulars: {}, deliveries: 0, fish: 0, tutorial: 0, playtime: 0, chapter: 1, story: {}, items: {}, builds: {},
   };
 }
@@ -88,7 +92,7 @@ function migrate(root: any): SaveRoot {
     const p = c.journeys?.pelican;
     if (p) {
       const d = newPelican(p.name ?? 'Pelican');
-      c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) }, story: { ...(p.story ?? {}) }, items: { ...(p.items ?? {}) }, builds: { ...(p.builds ?? {}) } };
+      c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) }, story: { ...(p.story ?? {}) }, items: { ...(p.items ?? {}) }, builds: { ...(p.builds ?? {}) }, crew: [...(p.crew ?? [])] };
     }
   }
   root.version = 1;

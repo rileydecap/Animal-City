@@ -150,6 +150,7 @@ async function boot() {
       getQuality: () => loadQualitySetting(),
       setQuality: (q) => { saveQualitySetting(q); applyPreset(q === 'auto' ? autoPreset(isWebGPU) : q); },
       getHour: () => env.hour,
+      makePelican: () => new Pelican(preset),
       setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
     });
     if (params.has('debug')) document.body.classList.add('debug');

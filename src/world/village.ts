@@ -2,15 +2,17 @@
 // Tier 0: one sad nest (built by Harbor). 1: a proper nest + the Pelican Air sign.
 // 2: a launch deck at the end of the pier. 3: a little smokehouse (free stamina).
 import {
-  Group, Mesh, BoxGeometry, CylinderGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, Vector3, TorusGeometry, ConeGeometry, PointLight, CatmullRomCurve3, TubeGeometry,
+  Group, Mesh, BoxGeometry, CylinderGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, Vector3, TorusGeometry, ConeGeometry, PointLight, PlaneGeometry, DoubleSide, Shape, ShapeGeometry, Vector2, CatmullRomCurve3, TubeGeometry,
 } from 'three/webgpu';
-import { texture, vec3 } from 'three/tsl';
+import { texture, vec3, mix, step, fract, uv } from 'three/tsl';
 import { makePBR, Tex } from '../render/materials';
 import { DECK_Y, QUAY_Z, type Harbor, type Solid } from './harbor';
 
 export class Village {
   readonly root = new Group();
-  private tiers: Group[] = [new Group(), new Group(), new Group(), new Group()];
+  private tiers: Group[] = [new Group(), new Group(), new Group(), new Group(), new Group(), new Group()];
+  private bigBuilt = [false, false];
+  private bigSolids: Solid[] = [];
   readonly home = new Vector3(24.4, DECK_Y + 0.04, QUAY_Z + 4);
   private deckSolid: Solid;
 
@@ -236,10 +238,132 @@ export class Village {
   }
 
   setTier(n: number) {
+    if (n >= 4 && !this.bigBuilt[0]) { this.bigBuilt[0] = true; this.buildTerminal(); }
+    if (n >= 5 && !this.bigBuilt[1]) { this.bigBuilt[1] = true; this.buildHQ(); }
     this.tiers.forEach((g, i) => (g.visible = i > 0 && i <= n));
+    for (const sd of this.bigSolids) {
+      const want = sd.name === 'terminal' ? n >= 4 : n >= 5, has = this.harbor.solids.includes(sd);
+      if (want && !has) this.harbor.solids.push(sd);
+      if (!want && has) this.harbor.solids.splice(this.harbor.solids.indexOf(sd), 1);
+    }
     const has = this.harbor.solids.includes(this.deckSolid);
     if (n >= 2 && !has) this.harbor.solids.push(this.deckSolid);
     if (n < 2 && has) this.harbor.solids.splice(this.harbor.solids.indexOf(this.deckSolid), 1);
+  }
+
+  /** A painted timber building: walls, windows lit at night, gable roof, sign. */
+  private hut(x: number, z: number, w: number, d: number, h: number, paint: number, label: string, floorY: number) {
+    const g = new Group();
+    const walls = new Mesh(new BoxGeometry(w, h, d), makePBR(Tex.siding(paint), { repeat: [w / 3, h / 3], porosity: 0.5 }));
+    walls.position.y = floorY + h / 2;
+    g.add(walls);
+    // gable roof: two sloped sheets along x with overhang, and triangular gable ends
+    const roofM = makePBR(Tex.corrugated(), { repeat: [w / 4, 0.6], metalness: 0.5 });
+    const rise = d * 0.32, half = d / 2 + 0.3, slope = Math.hypot(half, rise * (half / (d / 2))), ang = Math.atan2(rise, d / 2);
+    for (const sd of [-1, 1]) {
+      const sheet = new Mesh(new BoxGeometry(w + 0.5, 0.07, slope), roofM);
+      sheet.rotation.x = sd * ang;
+      sheet.position.set(0, floorY + h + rise / 2 - 0.02, sd * (half / 2) * Math.cos(ang) * 0.98);
+      g.add(sheet);
+    }
+    const tri = new Shape([new Vector2(-d / 2, 0), new Vector2(d / 2, 0), new Vector2(0, rise)]);
+    const gable = new ShapeGeometry(tri);
+    const gableM = makePBR(Tex.siding(paint), { repeat: [d / 3, rise / 3], porosity: 0.5 }); gableM.side = DoubleSide;
+    for (const sd of [-1, 1]) {
+      const e = new Mesh(gable, gableM);
+      e.rotation.y = sd * Math.PI / 2;
+      e.position.set(sd * w / 2, floorY + h, 0);
+      g.add(e);
+    }
+    const ridge = new Mesh(new BoxGeometry(w + 0.55, 0.1, 0.14), new MeshStandardNodeMaterial({ color: 0x3a3632, roughness: 0.5, metalness: 0.5 }));
+    ridge.position.y = floorY + h + rise + 0.02;
+    g.add(ridge);
+    const trim = new MeshStandardNodeMaterial({ color: 0xf1ebdd, roughness: 0.6 });
+    const glass = new MeshStandardNodeMaterial({ roughness: 0.1, metalness: 0.1 });
+    glass.colorNode = vec3(0.08, 0.1, 0.12);
+    glass.emissiveNode = vec3(1.0, 0.7, 0.4).mul(this.harbor.uNight).mul(2.2);
+    const nWin = Math.max(1, Math.floor(w / 1.4));
+    for (const side of [-1, 1]) for (let i = 0; i < nWin; i++) {
+      const wx = -w / 2 + (i + 0.5) * (w / nWin);
+      const fr = new Mesh(new BoxGeometry(0.8, 0.9, 0.06), trim); fr.position.set(wx, floorY + h * 0.55, side * (d / 2 + 0.02)); g.add(fr);
+      const gl = new Mesh(new BoxGeometry(0.66, 0.76, 0.07), glass); gl.position.set(wx, floorY + h * 0.55, side * (d / 2 + 0.025)); g.add(gl);
+    }
+    const c = document.createElement('canvas'); c.width = 512; c.height = 96;
+    const k = c.getContext('2d')!;
+    k.fillStyle = '#1d3a4f'; k.fillRect(0, 0, 512, 96);
+    k.fillStyle = '#f3e7cc'; k.font = 'bold 50px Georgia, serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
+    k.fillText(label, 256, 50);
+    const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
+    const sm = new MeshStandardNodeMaterial({ roughness: 0.6 }); sm.colorNode = texture(t).rgb;
+    const sign = new Mesh(new PlaneGeometry(Math.min(w - 0.4, 3.2), 0.6), sm);
+    sign.position.set(0, floorY + h - 0.45, d / 2 + 0.06);
+    g.add(sign);
+    g.position.set(x, 0, z);
+    return g;
+  }
+
+  /** Home tier 4: a waiting room on stilts beside the pier, with a gangway. */
+  private buildTerminal() {
+    const g = new Group();
+    const post = makePBR(Tex.piling(), { tint: 0xa89a82 });
+    const wood = makePBR(Tex.deck(), { repeat: [1, 1], tint: 0xb8a586, porosity: 0.6 });
+    const x = 19.2, z = QUAY_Z + 13, floor = DECK_Y + 0.25;
+    for (const [dx, dz] of [[-1.9, -1.6], [1.9, -1.6], [-1.9, 1.6], [1.9, 1.6], [0, -1.6], [0, 1.6]]) {
+      const p = new Mesh(new CylinderGeometry(0.12, 0.14, floor + 3, 8), post); p.position.set(x + dx, (floor - 3) / 2, z + dz); g.add(p);
+    }
+    const deck = new Mesh(new BoxGeometry(4.6, 0.16, 4.0), wood); deck.position.set(x, floor - 0.08, z); g.add(deck);
+    const gang = new Mesh(new BoxGeometry(1.2, 0.1, 1.4), wood); gang.position.set(21.8, DECK_Y + 0.12, z); gang.rotation.z = 0.12; g.add(gang);
+    const hut = this.hut(x, z, 3.8, 3.0, 2.5, 0x5d8aa8, 'TERMINAL', floor);
+    hut.rotation.y = Math.PI / 2; // sign faces the pier
+    hut.position.set(x, 0, z);
+    g.add(hut);
+    // benches and a little clock out front
+    const bench = new Mesh(new BoxGeometry(0.4, 0.08, 1.6), wood); bench.position.set(x + 2.0, floor + 0.42, z); g.add(bench);
+    g.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.tiers[4].add(g);
+    this.bigSolids.push({ name: 'terminal', land: true, min: new Vector3(x - 2.3, DECK_Y - 2, z - 2.0), max: new Vector3(x + 2.3, floor + 2.5 + 0.9, z + 2.0) });
+  }
+
+  /** Home tier 5: Harbour HQ east of the pier, with flags and a windsock on the launch deck. */
+  private buildHQ() {
+    const g = new Group();
+    const post = makePBR(Tex.piling(), { tint: 0xa89a82 });
+    const wood = makePBR(Tex.deck(), { repeat: [1, 1], tint: 0xb8a586, porosity: 0.6 });
+    const x = 29.6, z = QUAY_Z + 13, floor = DECK_Y + 0.25;
+    for (let i = 0; i < 9; i++) {
+      const p = new Mesh(new CylinderGeometry(0.14, 0.16, floor + 3, 8), post); p.position.set(x + (i % 3 - 1) * 2.3, (floor - 3) / 2, z + (Math.floor(i / 3) - 1) * 2.1); g.add(p);
+    }
+    const deck = new Mesh(new BoxGeometry(6.0, 0.18, 5.0), wood); deck.position.set(x, floor - 0.09, z); g.add(deck);
+    const gang = new Mesh(new BoxGeometry(1.6, 0.1, 1.4), wood); gang.position.set(26.4, DECK_Y + 0.12, z); gang.rotation.z = -0.12; g.add(gang);
+    const hq = this.hut(x, z, 4.6, 3.8, 4.6, 0xe8e1d0, 'PELICAN AIR HQ', floor);
+    hq.rotation.y = -Math.PI / 2;
+    hq.position.set(x + 0.3, 0, z);
+    g.add(hq);
+    // flagpole on the deck and bunting along the pier
+    const pole = new Mesh(new CylinderGeometry(0.04, 0.05, 6, 8), new MeshStandardNodeMaterial({ color: 0xdedad2, roughness: 0.4, metalness: 0.4 }));
+    pole.position.set(x - 2.6, floor + 3, z + 2.1); g.add(pole);
+    const flagC = document.createElement('canvas'); flagC.width = 256; flagC.height = 160;
+    const fk = flagC.getContext('2d')!;
+    fk.fillStyle = '#c4581d'; fk.fillRect(0, 0, 256, 160); fk.fillStyle = '#f3e7cc'; fk.fillRect(0, 60, 256, 40);
+    fk.fillStyle = '#1d3a4f'; fk.beginPath(); fk.arc(128, 80, 34, 0, 7); fk.fill();
+    const ft = new CanvasTexture(flagC); ft.colorSpace = SRGBColorSpace;
+    const fm = new MeshStandardNodeMaterial({ roughness: 0.8, side: DoubleSide }); fm.colorNode = texture(ft).rgb;
+    const flag = new Mesh(new PlaneGeometry(1.3, 0.8, 8, 1), fm);
+    const fp = flag.geometry.attributes.position;
+    for (let i = 0; i < fp.count; i++) fp.setZ(i, Math.sin((fp.getX(i) + 0.65) * 4) * 0.08 * (fp.getX(i) + 0.65));
+    flag.geometry.computeVertexNormals();
+    flag.position.set(x - 2.6 - 0.66, floor + 5.5, z + 2.1);
+    g.add(flag);
+    // windsock on the launch deck
+    const dz = QUAY_Z + 27;
+    const sockPole = new Mesh(new CylinderGeometry(0.03, 0.035, 2.4, 6), pole.material); sockPole.position.set(25.6, DECK_Y + 2.5, dz + 1.4); g.add(sockPole);
+    const sockM = new MeshStandardNodeMaterial({ roughness: 0.8, side: DoubleSide });
+    sockM.colorNode = mix(vec3(0.85, 0.25, 0.08), vec3(0.95, 0.93, 0.88), step(0.5, fract(uv().y.mul(2.5))));
+    const sock = new Mesh(new CylinderGeometry(0.16, 0.07, 0.9, 12, 1, true), sockM);
+    sock.rotation.z = Math.PI / 2 + 0.25; sock.position.set(25.6 - 0.5, DECK_Y + 3.55, dz + 1.4); g.add(sock);
+    g.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.tiers[5].add(g);
+    this.bigSolids.push({ name: 'pelican hq', land: true, min: new Vector3(x - 3.0, DECK_Y - 2, z - 2.5), max: new Vector3(x + 3.0, floor + 4.6 + 1.2, z + 2.5) });
   }
 
   /** Is this landing spot part of the village (rest and refill)? */

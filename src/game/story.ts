@@ -25,7 +25,7 @@ export const CHAPTERS = [
   { n: 1, title: 'Nobody', sub: 'Beg for rides. Earn a little trust. Fix up one nest.' },
   { n: 2, title: 'Making a name', sub: 'A rival rules the harbour sky. Show him who flies best.' },
   { n: 3, title: 'Going pro', sub: 'Rush jobs, night flights, and a passenger with a secret.' },
-  { n: 4, title: 'The boss', sub: 'Coming in the next update.' },
+  { n: 4, title: 'The boss', sub: 'Greyline wants the harbour. Build an airline big enough to stand up to them.' },
 ];
 
 const GRISTLE = 'Captain Gristle';
@@ -133,7 +133,7 @@ export class Story {
     if (j.chapter <= 1) return [
       ['Give your first ride', j.tutorial >= 99],
       ['Become Known (25 trust)', trustLevel(j.trust) >= 2],
-      ['Build a proper nest (Upgrades, Village)', j.upgrades.nest >= 1],
+      ['Build a proper nest (Upgrades, Home)', j.upgrades.nest >= 1],
     ];
     if (j.chapter === 2) return [
       ['Meet the big gull on the main pier', this.step >= 2],
@@ -143,11 +143,17 @@ export class Story {
     if (j.chapter === 3) return [
       ['Become a Favorite (150 trust)', trustLevel(j.trust) >= 4],
       [`Deliver 3 rush jobs on time (${Math.min(3, j.story.rush ?? 0)}/3)`, (j.story.rush ?? 0) >= 3],
-      ['Buy the headlamp for night flights (Upgrades)', (j.upgrades.lamp ?? 0) >= 1],
+      ['Buy the headlamp for night flights (Upgrades, Gear)', (j.upgrades.lamp ?? 0) >= 1],
       ['Fly a passenger at night (rest at your nest to wait for dark)', (j.story.night ?? 0) >= 1],
       ['Story flight: a mouse with something to tell you', (j.story.c3 ?? 0) >= 2],
     ];
-    return [['Chapter 4 arrives in the next update. Keep flying!', false]];
+    return [
+      ['Build crew nests at your village', (j.builds.crewnests ?? 0) >= 1],
+      ['Open the hiring hall (Upgrades, Crew)', (j.upgrades.crewT ?? 0) >= 1],
+      ['Hire your first pilot (market notice board)', (j.crew?.length ?? 0) >= 1],
+      [`Grow a crew of 3 (${Math.min(3, j.crew?.length ?? 0)}/3)`, (j.crew?.length ?? 0) >= 3],
+      ['More of the story arrives in the next update', false],
+    ];
   }
 
   // ------------------------------------------------------------------ chapter flow

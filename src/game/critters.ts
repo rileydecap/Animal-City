@@ -3,11 +3,11 @@
 // Procedural, realistic proportions, natural colours. Each returns a Group
 // (feet at y=0, facing +z) and an `anim(t, mood)` to make them breathe, look and hop.
 import {
-  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, InstancedMesh, Object3D, MeshStandardNodeMaterial, Color, Vector3, CapsuleGeometry, TorusGeometry, LatheGeometry, TubeGeometry, CatmullRomCurve3, Vector2,
+  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, InstancedMesh, Object3D, MeshStandardNodeMaterial, Color, Vector3, CapsuleGeometry, TorusGeometry, LatheGeometry, BoxGeometry, TubeGeometry, CatmullRomCurve3, Vector2,
 } from 'three/webgpu';
 import { mx_noise_float, positionLocal, float, mix, color, sin, atan, smoothstep } from 'three/tsl';
 
-export type CritterKind = 'hedgehog' | 'squirrel' | 'frog' | 'mouse' | 'cat';
+export type CritterKind = 'hedgehog' | 'squirrel' | 'frog' | 'mouse' | 'cat' | 'parcel';
 export interface Critter { group: Group; kind: CritterKind; anim(t: number, excited: number): void; height: number }
 
 const fur = (base: number, dark: number, rough = 0.85) => {
@@ -337,8 +337,33 @@ function cat(): Critter {
   };
 }
 
+/** A parcel for the cargo harness: paper-wrapped box tied with twine and a tag. */
+function parcel(): Critter {
+  const g = new Group();
+  const paper = new MeshStandardNodeMaterial({ roughness: 0.85 });
+  const n = mx_noise_float(positionLocal.mul(40)).mul(0.5).add(0.5);
+  const crease = smoothstep(0.7, 0.95, mx_noise_float(positionLocal.mul(9)).abs().oneMinus());
+  paper.colorNode = mix(color(0x8a6a45), color(0xb08a5c), n.mul(0.7).add(0.3)).mul(crease.mul(0.12).oneMinus());
+  const box = new Mesh(new BoxGeometry(0.26, 0.16, 0.2), paper);
+  box.position.y = 0.08;
+  box.rotation.y = 0.1;
+  g.add(box);
+  const twine = plain(0xd8c9a0, 0.9);
+  for (const r of [0, Math.PI / 2]) {
+    const t = new Mesh(new BoxGeometry(r ? 0.006 : 0.265, 0.165, r ? 0.205 : 0.006), twine);
+    t.position.y = 0.08; t.rotation.y = 0.1; g.add(t);
+    const top = new Mesh(new BoxGeometry(r ? 0.006 : 0.262, 0.004, r ? 0.202 : 0.006), twine);
+    top.position.y = 0.162; top.rotation.y = 0.1; g.add(top);
+  }
+  const bow = new Mesh(new TorusGeometry(0.02, 0.004, 5, 12), twine);
+  bow.position.set(0, 0.17, 0); bow.rotation.x = Math.PI / 2; g.add(bow);
+  const tag = new Mesh(new BoxGeometry(0.05, 0.003, 0.03), plain(0xeee6d0, 0.8));
+  tag.position.set(0.06, 0.166, 0.04); tag.rotation.y = 0.5; g.add(tag);
+  return { group: g, kind: 'parcel', height: 0.18, anim() {} };
+}
+
 export function makeCritter(kind: CritterKind): Critter {
-  const c = kind === 'hedgehog' ? hedgehog() : kind === 'squirrel' ? squirrel() : kind === 'frog' ? frog() : kind === 'cat' ? cat() : mouse();
+  const c = kind === 'parcel' ? parcel() : kind === 'hedgehog' ? hedgehog() : kind === 'squirrel' ? squirrel() : kind === 'frog' ? frog() : kind === 'cat' ? cat() : mouse();
   c.group.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   // anims move the inner group (hops), the outer one is placed in the world
   const outer = new Group();

@@ -16,6 +16,8 @@ import { buildPlaces } from './places';
 import { Story, CHAPTERS } from './story';
 import { Finds } from './finds';
 import { ITEMS, BUILDS, WHERE, rollFind, count, add, ORDERS } from './items';
+import { TRACKS, owned, nextTier, blocker, canBuy, anyAffordable } from './tracks';
+import { CrewFlyers, ROUTES, TRAITS, TROUBLES, candidate, hourly, crewCap, stars, type Trouble } from './crew';
 import { makeCritter, type Critter } from './critters';
 import { HUD } from '../ui/hud';
 import { titleScreen, chooseScreen, nameScreen, pauseScreen, listScreen, esc, type Screen } from '../ui/screens';
@@ -23,20 +25,14 @@ import type { QualitySetting } from '../core/quality';
 
 type State = 'title' | 'menu' | 'play' | 'paused';
 
-export const UPGRADES = {
-  wings: { name: 'Stronger wings', what: 'Climb faster and fly a little quicker.', costs: [150, 400, 900] },
-  lungs: { name: 'Better lungs', what: 'More stamina for long flights.', costs: [120, 350, 800] },
-  pouch: { name: 'Bigger pouch', what: 'Carry more fish (2, then 4, then 6).', costs: [200, 500] },
-  lamp: { name: 'Headlamp', what: 'A little brass lamp for night flights: night fares +75% instead of +25%.', costs: [1200] },
-  nest: { name: 'Village', what: 'Grow the pelican village on the old pier.', costs: [100, 300, 700], tiers: ['A proper nest and the Pelican Air sign', 'A launch deck at the end of the pier', 'A smokehouse: land at home for a free snack'] },
-} as const;
-type UpKey = keyof typeof UPGRADES;
 
 export interface GameDeps {
   scene: Scene; camera: PerspectiveCamera; canvas: HTMLCanvasElement; harbor: Harbor; pelican: Pelican;
   waterH(x: number, z: number): number;
   getQuality(): QualitySetting; setQuality(q: QualitySetting): void;
   getHour(): number; setHour(h: number): void;
+  /** A fresh pelican model for crew pilots. */
+  makePelican(): Pelican;
 }
 
 export class Game {
@@ -55,6 +51,11 @@ export class Game {
   private biscuit: Critter;
   private pawnPos = new Vector3(22.6, 2.4, -111.0);
   private treeCD: Record<string, number> = {};
+  private crewFly: CrewFlyers | null = null;
+  private trouble: Trouble | null = null;
+  private lastHour = -1;
+  private crewEarned = 0;
+  private upTab = 0;
   j: PelicanJourney | null = null;
   city = 0;
   private screens: Record<string, Screen> = {};
@@ -135,6 +136,9 @@ export class Game {
     this.finds?.dispose();
     this.finds = null;
     this.treeCD = {};
+    this.crewFly?.dispose();
+    this.crewFly = null;
+    this.trouble = null;
     this.village.setBoard(false);
     this.village.setBuilds({});
     this.marketBeacon.setAlpha(0);
@@ -169,6 +173,7 @@ export class Game {
     this.screens.market ??= listScreen('market', 'Animal Market', () => this.closeMarket());
     this.screens.pawn ??= listScreen('pawn', "Biscuit's back counter", () => this.closeMarket());
     this.screens.build ??= listScreen('build', 'Build at the village', () => this.closeMarket());
+    this.screens.crew ??= listScreen('crew', 'Crew notice board', () => this.closeMarket());
     const note = this.screens.name.root.querySelector('.fullnote');
     if (full && !note) this.screens.name.q('.actions').insertAdjacentHTML('beforebegin', '<p class="fine fullnote">All 3 Cities have a pelican. Starting replaces the oldest one.</p>');
     if (!full) note?.remove();
@@ -204,6 +209,9 @@ export class Game {
       isNight: () => this.isNight(),
       boardOpen: () => (this.j?.story.c2 ?? 0) >= 4,
       nightMul: () => ((this.j?.upgrades.lamp ?? 0) >= 1 ? 1.75 : 1.25),
+      payMul: () => ((this.j?.upgrades.gild ?? 0) >= 1 ? 1.2 : 1),
+      tipMul: () => ((this.j?.upgrades.saddle ?? 0) >= 1 ? 1.25 : 1),
+      cargo: () => (this.j?.upgrades.harness ?? 0) >= 1,
     });
     this.jobs.start();
     this.story?.dispose();
@@ -224,6 +232,10 @@ export class Game {
     this.village.setBuilds(this.j.builds);
     this.finds?.dispose();
     const spotIds = ['old pier', 'main pier end', 'piling 2', 'piling 3', 'roof -40', 'roof -5', 'roof 7', 'roof 21', 'roof 38', 'fountain', 'bakery roof', 'cafe roof', 'north roof', 'clock tower'];
+    this.crewFly?.dispose();
+    this.crewFly = new CrewFlyers(this.d.scene, () => this.d.makePelican());
+    this.crewFly.sync(this.j.crew);
+    this.trouble = null; this.lastHour = -1; this.crewEarned = 0;
     this.treeCD = {};
     this.finds = new Finds(this.d.scene, () => spotIds.map((id) => this.d.harbor.places[id]).filter(Boolean), this.d.waterH, () => this.flight.pos, (p) => this.d.harbor.solids.some((x) => p.x > x.min.x - 1 && p.x < x.max.x + 1 && p.z > x.min.z - 1 && p.z < x.max.z + 1 && x.min.y < 1.5));
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
@@ -277,32 +289,161 @@ export class Game {
     const s = this.screens.upgrades;
     const render = () => {
       const j = this.j!;
-      const body = s.q('.body');
-      body.innerHTML = `<p class="coins">You have <b>${j.coins}</b> Coins</p>` + (Object.keys(UPGRADES) as UpKey[]).map((k) => {
-        const U = UPGRADES[k], lvl = j.upgrades[k], max = U.costs.length;
-        const cost = lvl < max ? U.costs[lvl] : null;
-        const what = k === 'nest' && lvl < max ? (U as any).tiers[lvl] : U.what;
-        return `<div class="up"><div><b>${U.name}</b><span>${esc(what)}</span><i>${'●'.repeat(lvl)}${'○'.repeat(max - lvl)}</i></div>
-          ${cost === null ? '<em>Maxed</em>' : `<button type="button" data-k="${k}" ${j.coins < cost ? 'disabled' : ''}>${cost}</button>`}</div>`;
+      const tabs = TRACKS.map((tr, i) => {
+        const n = nextTier(j, tr), dot = n < 5 && canBuy(j, tr, n);
+        return `<button type="button" data-tab="${i}" class="${i === this.upTab ? 'on' : ''}">${tr.icon} ${tr.name}${dot ? '<b class="dot"></b>' : ''}</button>`;
       }).join('');
+      const tr = TRACKS[this.upTab], n = nextTier(j, tr);
+      const rows = tr.tiers.map((t, i) => {
+        const have = owned(j, t), why = have ? null : blocker(j, tr, i);
+        const mats = have ? "" : Object.entries(t.mats ?? {}).map(([k, v]) => `${ITEMS[k].icon} ${Math.min(count(j.items, k), v)}/${v} ${ITEMS[k].name.toLowerCase()}`).join(' · ');
+        const right = have ? '<em>Owned</em>' : why ? `<em class="lock">🔒 ${esc(why)}</em>` : `<button type="button" data-tier="${i}" ${j.coins < t.cost ? 'disabled' : ''}>${t.cost}</button>`;
+        return `<div class="up tier${have ? ' have' : ''}${i === n ? ' next' : ''}"><div><b><small>${i + 1}</small> ${esc(t.name)}</b><span>${esc(t.what)}</span>${mats ? `<i>${mats}</i>` : ''}</div>${right}</div>`;
+      }).join('');
+      s.q('.body').innerHTML = `<p class="coins">You have <b>${j.coins}</b> Coins · trust ${TRUST_LEVELS[trustLevel(j.trust) - 1].name}</p><div class="tabs">${tabs}</div>${rows}
+        <p class="fine">Each tier needs the trust level of its number. Home tiers 4 and 5 also need materials.</p>`;
     };
     s.root.onclick = (e) => {
-      const b = (e.target as HTMLElement).closest('button[data-k]') as HTMLButtonElement | null;
-      if (!b) return;
-      const k = b.dataset.k as UpKey, j = this.j!;
-      const cost = UPGRADES[k].costs[j.upgrades[k]];
-      if (cost === undefined || j.coins < cost) return;
-      j.coins -= cost;
-      j.upgrades[k]++;
+      const el = e.target as HTMLElement;
+      const tab = el.closest('button[data-tab]') as HTMLButtonElement | null;
+      if (tab) { this.upTab = Number(tab.dataset.tab); this.audio.play('ui'); render(); return; }
+      const b = el.closest('button[data-tier]') as HTMLButtonElement | null;
+      if (!b || !this.j) return;
+      const j = this.j, tr = TRACKS[this.upTab], i = Number(b.dataset.tier), t = tr.tiers[i];
+      if (!canBuy(j, tr, i)) return;
+      j.coins -= t.cost;
+      for (const [k, v] of Object.entries(t.mats ?? {})) add(j.items, k, -v);
+      for (const [k, v] of Object.entries(t.sets)) (j.upgrades as any)[k] = Math.max((j.upgrades as any)[k] ?? 0, v as number);
       this.applyUpgrades();
       this.story?.poke();
       this.audio.play('levelup');
+      this.hud.banner(t.name, `${tr.name} · tier ${i + 1}`);
       this.refreshHud();
       this.save();
       render();
     };
     render();
     this.swap('upgrades');
+  }
+
+  // ------------------------------------------------------------------ crew
+  private crewCandidates() {
+    const j = this.j!, day = j.story.crewDay ?? 0;
+    return [0, 1, 2].map((i) => candidate(day * 7 + i + 1)).filter((c) => !j.crew.some((x) => x.id === c.id));
+  }
+  private openCrew() {
+    const s = this.screens.crew;
+    const render = () => {
+      const j = this.j!, cap = crewCap(j), tier = j.upgrades.crewT ?? 0;
+      const routes = ROUTES.filter((r) => j.chapter >= r.minChapter);
+      const hour = this.d.getHour();
+      const member = (c: typeof j.crew[0]) => {
+        const rt = ROUTES.find((r) => r.id === c.route);
+        return `<div class="crewc"><div class="top"><b>${esc(c.name)}</b><span class="mood">${c.happy > 66 ? '😊' : c.happy > 33 ? '😐' : '😠'} ${Math.round(c.happy)}</span></div>
+          <small>Speed ${stars(c.speed)} · Care ${stars(c.care)} · Stamina ${stars(c.stamina)}</small>
+          <small><b>${esc(c.trait)}</b>: ${esc(TRAITS[c.trait])} · wage ${c.wage}/day</small>
+          <div class="seg">${['', ...routes.map((r) => r.id)].map((id) => `<button type="button" data-route="${c.id}:${id}" class="${c.route === id ? 'on' : ''}">${id ? ROUTES.find((r) => r.id === id)!.name : 'Rest'}</button>`).join('')}</div>
+          <small>${rt ? `Earning about ${Math.round(hourly(c, tier, hour))} Coins an hour` : 'Resting at the village'}</small>
+          <button type="button" class="ghost" data-fire="${c.id}">Let go</button></div>`;
+      };
+      const cands = this.crewCandidates();
+      s.q('.body').innerHTML = `
+        <p class="owner">Pelicans looking for work pin their names on Mags's board. Crew fly routes and earn while you fly. Wages are paid at dawn: pay late and they sulk, then quit.</p>
+        <p class="fine">Crew ${j.crew.length}/${cap}${cap < 12 ? ' · more room with Home upgrades' : ''}</p>
+        ${j.crew.map(member).join('') || '<p class="fine">No crew yet.</p>'}
+        <h3>Looking for work</h3>
+        ${cands.map((c) => `<div class="up"><div><b>${esc(c.name)}</b><span>Spd ${c.speed} · Care ${c.care} · Sta ${c.stamina} · ${esc(c.trait)}</span><span>Wage ${c.wage}/day · sign-on ${c.wage * 2}</span></div><button type="button" data-hire="${c.id}" ${j.crew.length >= cap || j.coins < c.wage * 2 ? 'disabled' : ''}>${c.wage * 2}</button></div>`).join('') || '<p class="fine">Nobody new today. Check again tomorrow.</p>'}`;
+    };
+    s.root.onclick = (e) => {
+      const el = e.target as HTMLElement, j = this.j!;
+      const h = el.closest('button[data-hire]') as HTMLButtonElement | null;
+      if (h) {
+        const c = this.crewCandidates().find((x) => x.id === h.dataset.hire);
+        if (!c || j.crew.length >= crewCap(j) || j.coins < c.wage * 2) return;
+        j.coins -= c.wage * 2;
+        c.route = 'harbour';
+        j.crew.push(c);
+        this.hud.toast(`${c.name} joins Pelican Air!`);
+        this.audio.play('levelup');
+      }
+      const r = el.closest('button[data-route]') as HTMLButtonElement | null;
+      if (r) { const [id, rt] = r.dataset.route!.split(':'); const c = j.crew.find((x) => x.id === id); if (c) c.route = rt; this.audio.play('ui'); }
+      const f = el.closest('button[data-fire]') as HTMLButtonElement | null;
+      if (f) { j.crew = j.crew.filter((x) => x.id !== f.dataset.fire); if (this.trouble?.crew === f.dataset.fire) this.trouble = null; }
+      if (h || r || f) { this.crewFly?.sync(j.crew); this.refreshHud(); this.save(); render(); }
+    };
+    render();
+    this.state = 'menu';
+    this.input.setVisible(false);
+    this.swap('crew');
+  }
+
+  /** Once per game hour: crew earnings; at dawn wages; now and then, trouble. */
+  private crewTick() {
+    const j = this.j!, h = Math.floor(this.d.getHour());
+    if (this.lastHour < 0) { this.lastHour = h; return; }
+    if (h === this.lastHour) return;
+    this.lastHour = h;
+    if (!j.crew.length) return;
+    const tier = j.upgrades.crewT ?? 0;
+    let earned = 0;
+    for (const c of j.crew) earned += hourly(c, tier, h);
+    earned = Math.round(earned);
+    if (earned > 0) { j.coins += earned; j.earnedToday += earned; this.crewEarned += earned; }
+    if (h === 6) {
+      // payday
+      j.story.crewDay = (j.story.crewDay ?? 0) + 1;
+      const wages = j.crew.reduce((a, c) => a + c.wage, 0);
+      if (j.coins >= wages) {
+        j.coins -= wages;
+        for (const c of j.crew) c.happy = Math.min(100, c.happy + 8 + (c.trait === 'Hungry' && j.fish > 0 ? 6 : 0));
+        if (j.crew.some((c) => c.trait === 'Hungry') && j.fish > 0) j.fish--;
+        this.hud.toast(`Payday: ${wages} Coins in wages. Crew earned ${this.crewEarned} since yesterday`);
+      } else {
+        for (const c of j.crew) c.happy -= 30;
+        this.hud.toast(`Couldn't pay wages (${wages} Coins). The crew is grumbling`);
+      }
+      this.crewEarned = 0;
+      const quit = j.crew.filter((c) => c.happy <= 0);
+      if (quit.length) { j.crew = j.crew.filter((c) => c.happy > 0); this.hud.banner(`${quit.map((c) => c.name).join(' and ')} quit`, 'Unpaid wages'); this.crewFly?.sync(j.crew); }
+    }
+    // trouble: a rescue mini-mission, rarer with the dispatch whistle
+    const flying = j.crew.filter((c) => c.route);
+    if (!this.trouble && flying.length && Math.random() < (tier >= 3 ? 0.05 : 0.1)) {
+      const c = flying[Math.floor(Math.random() * flying.length)];
+      const T = TROUBLES[Math.floor(Math.random() * TROUBLES.length)];
+      if (this.d.harbor.places[T.place]) {
+        this.trouble = { crew: c.id, place: T.place, text: T.text(c.name), until: h + 3 };
+        this.hud.banner('Crew in trouble', T.text(c.name));
+        this.audio.play('scared');
+      }
+    }
+    if (this.trouble && (h - this.trouble.until + 24) % 24 < 12 && h === this.trouble.until % 24) {
+      const c = j.crew.find((x) => x.id === this.trouble!.crew);
+      if (c) { c.happy = Math.max(0, c.happy - 30); this.hud.toast(`Nobody came for ${c.name}. They're upset`); }
+      this.trouble = null;
+    }
+    this.refreshHud();
+    this.save();
+  }
+
+  /** Perch at the trouble spot to sort it out. */
+  private checkTrouble() {
+    const tr = this.trouble, j = this.j!;
+    if (!tr || this.flight.mode !== 'perched') return;
+    const p = this.d.harbor.places[tr.place];
+    if (!p || Math.hypot(this.flight.pos.x - p.x, this.flight.pos.z - p.z) > 7 || Math.abs(this.flight.pos.y - p.y) > 3) return;
+    const c = j.crew.find((x) => x.id === tr.crew);
+    const T = TROUBLES.find((x) => x.place === tr.place);
+    this.trouble = null;
+    if (!c) return;
+    c.happy = Math.min(100, c.happy + 20);
+    j.coins += 25; j.trust += 2;
+    this.hud.banner(`${c.name} is grateful`, T?.fix ?? 'Sorted');
+    this.hud.paid(25, 0, '', 2);
+    this.audio.play('cheer');
+    this.refreshHud();
+    this.save();
   }
 
   private openJournal() {
@@ -320,6 +461,7 @@ export class Game {
       <h3>Pelican Air</h3>
       <p>Trust ${lvl}: ${TRUST_LEVELS[lvl - 1].name} (${j.trust} points${lvl < TRUST_LEVELS.length ? `, next level at ${TRUST_LEVELS[lvl].at}` : ''})</p>
       <p>${j.deliveries} passengers delivered · ${j.fish} fish in your pouch</p>
+      ${j.crew.length ? `<h3>Crew</h3>${j.crew.map((c) => `<p><b>${esc(c.name)}</b> · ${c.route ? ROUTES.find((r) => r.id === c.route)?.name : 'resting'} · mood ${Math.round(c.happy)}</p>`).join('')}` : ''}
       <h3>Regulars</h3>
       ${regs.map(([id, n, d]) => j.regulars[id]?.met ? `<p><b>${n}</b> · ${j.regulars[id].rides} rides<br><small>${d}</small></p>` : `<p class="dim">??? · not met yet</p>`).join('')}
       <h3>How to fly</h3>
@@ -384,9 +526,11 @@ export class Game {
         ${this.tradeRow('rope', 'Mags: 3 caps or buttons → 1 rope', this.junkCount() >= 3)}
         ${this.tradeRow('glass', 'Mags: 1 earring or earbud → 1 sea glass', count(j.items, 'earring') + count(j.items, 'earbud') >= 1)}
         ${this.tradeRow('planks', "Doris: 2 fish → 3 planks (her cousin's a beaver)", j.fish >= 2)}
-        <p class="fine">You have ${this.invLine(true) || 'no materials yet'}.</p>`;
+        <p class="fine">You have ${this.invLine(true) || 'no materials yet'}.</p>
+        ${(j.upgrades.crewT ?? 0) >= 1 ? `<button type="button" class="primary" data-a="crew">Crew notice board (${j.crew.length}/${crewCap(j)})</button>` : ''}`;
     };
     s.root.onclick = (e) => {
+      if ((e.target as HTMLElement).closest('button[data-a="crew"]')) { this.openCrew(); return; }
       const tb = (e.target as HTMLElement).closest('button[data-t]') as HTMLButtonElement | null;
       if (tb && this.j) { this.trade(tb.dataset.t!); render(); return; }
       const b = (e.target as HTMLElement).closest('button[data-a="sell"]');
@@ -514,6 +658,7 @@ export class Game {
 
   private refreshHud(instant = false) {
     const j = this.j!;
+    document.querySelector('.hud-menu')?.classList.toggle('has-new', anyAffordable(j));
     this.hud.setCoins(j.coins, j.earnedToday, instant);
     const lvl = trustLevel(j.trust);
     this.hud.setTrust(j.trust, lvl, TRUST_LEVELS[lvl - 1].name, lvl < TRUST_LEVELS.length ? TRUST_LEVELS[lvl].at : null, TRUST_LEVELS[lvl - 1].at);
@@ -537,7 +682,7 @@ export class Game {
     if (this.jobs?.current) { this.jobs.splash(this.flight); return; }
     if (this.fish.catchAt(this.flight.pos)) {
       if (this.j.fish < this.fishCap()) {
-        this.j.fish++;
+        this.j.fish = Math.min(this.fishCap(), this.j.fish + ((this.j.upgrades.goggles ?? 0) >= 1 ? 2 : 1));
         this.d.pelican.carry = 0.6;
         this.hud.toast(`Caught a fish! (${this.j.fish}/${this.fishCap()})`);
         this.audio.play('pickup');
@@ -596,6 +741,10 @@ export class Game {
       if (!j.story.pawnHint) { j.story.pawnHint = 1; setTimeout(() => this.hud.toast("Sell shiny things to Biscuit at the pawn shop in Old Town"), 2600); }
       this.save();
     }
+    this.crewTick();
+    this.checkTrouble();
+    this.crewFly?.update(dt, j.crew);
+    if (this.trouble && !carrying && !sGoal && Math.floor(j.playtime / 6) % 2 === 0) this.hud.goal(this.trouble.text);
     this.biscuit.anim(j.playtime, Math.hypot(this.flight.pos.x - this.pawnPos.x, this.flight.pos.z - this.pawnPos.z) < 8 ? 1 : 0);
     // other actions when no passenger action is offered
     const grounded = this.flight.mode === 'perched' || this.flight.mode === 'swimming';
@@ -639,7 +788,7 @@ export class Game {
     }
     const groundY = this.d.waterH(this.flight.pos.x, this.flight.pos.z);
     this.audio.update(this.flight.speed, this.flight.pos.y - groundY, this.flight.mode === 'flying' || this.flight.mode === 'takeoff');
-    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.story?.target(carrying) ?? (!carrying && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.compassJobOrFind(carrying)), birdPos: this.flight.pos });
+    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.story?.target(carrying) ?? (!carrying && this.trouble && this.d.harbor.places[this.trouble.place] ? { pos: this.d.harbor.places[this.trouble.place], label: 'Crew' } : null) ?? (!carrying && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.compassJobOrFind(carrying)), birdPos: this.flight.pos });
     j.playtime += dt;
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }
