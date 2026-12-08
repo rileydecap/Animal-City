@@ -50,6 +50,9 @@ export class Game {
   story: Story | null = null;
   finale: Finale | null = null;
   private plansAboard = false;
+  /** Ending flyby: seconds elapsed, or -1 when not playing. */
+  private cine = -1;
+  private cineCrowd: Critter[] = [];
   finds: Finds | null = null;
   private biscuit: Critter;
   private pawnPos = new Vector3(22.6, 2.4, -111.0);
@@ -252,10 +255,13 @@ export class Game {
         this.hud.toast('Captain Gristle joins your crew (he brought his cap)');
       },
       carryPlans: (on) => { this.plansAboard = on; },
-      ending: () => this.showEnding(),
+      ending: () => this.startEndingFlyby(),
+      market: this.marketPos,
       save: () => this.save(),
     }, H.places, this.village.home);
     this.village.setBoard((this.j.story.c2 ?? 0) >= 4);
+    this.cine = -1;
+    if (this.j.chapter >= 6 && !this.j.story.endSeen) setTimeout(() => { if (this.state === 'play') this.showEnding(); }, 1500);
     this.village.setBuilds(this.j.builds);
     this.finds?.dispose();
     const spotIds = ['old pier', 'main pier end', 'piling 2', 'piling 3', 'roof -40', 'roof -5', 'roof 7', 'roof 21', 'roof 38', 'fountain', 'bakery roof', 'cafe roof', 'north roof', 'clock tower'];
@@ -279,6 +285,7 @@ export class Game {
 
   pause() {
     if (this.state !== 'play') return;
+    if (this.cine >= 0) return;
     this.state = 'paused';
     this.input.setVisible(false);
     this.swap('pause');
@@ -376,9 +383,48 @@ export class Game {
     });
   }
 
+  /** After the plans sink: dawn breaks, the regulars cheer on the pier, the crew fly past; then the card. */
+  private startEndingFlyby() {
+    if (this.cine >= 0 || !this.j) return;
+    this.cine = 0;
+    this.d.setHour(6.4);
+    const P = this.d.harbor.places['main pier end'];
+    (['mouse', 'hedgehog', 'frog', 'squirrel'] as const).forEach((k, i) => {
+      const c = makeCritter(k);
+      c.group.scale.setScalar(1.35);
+      c.group.position.copy(P).add(new Vector3(-1.2 + i * 0.8, 0, 0.6 + (i % 2) * 0.5));
+      c.group.rotation.y = Math.PI;
+      this.d.scene.add(c.group);
+      this.cineCrowd.push(c);
+    });
+    this.input.setVisible(false);
+    this.hud.setVisible(false);
+  }
+
+  private updateFlyby(dt: number) {
+    this.cine += dt;
+    const P = this.d.harbor.places['main pier end'], cam = this.d.camera, t = this.cine;
+    // a slow rising arc around the pier end, out toward the open water and the morning sun
+    const a = 2.6 + t * 0.16, r = 9 + t * 1.6, h = 2.5 + t * 1.3;
+    cam.position.set(P.x + Math.sin(a) * r, P.y + h, P.z + Math.cos(a) * r);
+    cam.lookAt(P.x, P.y + 1.2 + t * 0.4, P.z);
+    for (const c of this.cineCrowd) c.anim(t * 1.3 + c.group.position.x, 1);
+    this.crewFly?.update(dt, this.j!.crew);
+    if (t > 9) {
+      for (const c of this.cineCrowd) this.d.scene.remove(c.group);
+      this.cineCrowd = [];
+      this.cine = -1;
+      this.hud.setVisible(true);
+      this.chase.snap();
+      this.showEnding();
+    }
+  }
+
   /** The pelican's own ending: a short epilogue card, then free play. */
   private showEnding() {
     const j = this.j!;
+    j.story.endSeen = 1;
+    this.save();
     this.screens.ending ??= listScreen('ending', 'Pelican Air', () => this.closeMarket());
     const s = this.screens.ending;
     s.q('[data-a="back"]').textContent = 'Keep flying';
@@ -790,6 +836,7 @@ export class Game {
     if (this.state === 'paused' && this.input.takePause() && this.screens.pause.open) { this.resume(); return; }
     if (this.state === 'menu' && this.j && this.input.takePause() && this.screens.market.open) { this.closeMarket(); return; }
     if (this.state !== 'play') return;
+    if (this.cine >= 0) { this.updateFlyby(dt); return; }
     if (this.slow > 0) { this.slow -= dt; dt *= 0.3; }
     const inp = this.input;
     if (this.jobs) this.jobs.touch = inp.state.usingTouch;
@@ -798,7 +845,6 @@ export class Game {
     this.flight.update(dt, inp.state);
     this.d.pelican.carry = this.jobs?.current || this.plansAboard ? 0.45 : this.j && this.j.fish > 0 ? Math.min(0.7, 0.3 + this.j.fish * 0.07) : 0;
     const carrying = !!this.jobs?.current;
-    const sGoal = this.story?.goal(carrying) ?? this.finale?.goal(carrying) ?? null;
     const quiet = !!this.story?.wantsQuiet(this.flight, carrying) || !!this.finale?.wantsQuiet();
     if (this.jobs) this.jobs.quiet = quiet;
     // one-off story moments (talk, race, build) take the action button over passengers
@@ -806,6 +852,7 @@ export class Game {
     let label = this.jobs ? this.jobs.update(dt, this.flight, inp.state.action && !sLabel) : null;
     const j = this.j!;
     if (sLabel) label = sLabel;
+    const sGoal = this.story?.goal(carrying) ?? this.finale?.goal(carrying) ?? null;
     // the story goal shares the line with passenger hints: always when quiet, else every third 6 s slot
     if (sGoal && (quiet || !this.jobs?.waiting().length || Math.floor(j.playtime / 6) % 3 === 0)) this.hud.goal(sGoal);
     if (!j.story.oldtown && !this.story?.racing && this.story?.race !== 'done' && this.flight.pos.z < -68) { j.story.oldtown = 1; this.hud.banner('Old Town', 'New district'); this.save(); }
@@ -822,7 +869,7 @@ export class Game {
     this.crewTick();
     this.checkTrouble();
     this.crewFly?.update(dt, j.crew);
-    if (this.trouble && !carrying && !sGoal && Math.floor(j.playtime / 6) % 2 === 0) this.hud.goal(this.trouble.text);
+    if (this.trouble && !carrying && !sGoal && !this.finale?.isChasing && Math.floor(j.playtime / 6) % 2 === 0) this.hud.goal(this.trouble.text);
     this.biscuit.anim(j.playtime, Math.hypot(this.flight.pos.x - this.pawnPos.x, this.flight.pos.z - this.pawnPos.z) < 8 ? 1 : 0);
     // other actions when no passenger action is offered
     const grounded = this.flight.mode === 'perched' || this.flight.mode === 'swimming';
@@ -857,7 +904,7 @@ export class Game {
     this.tiredT = Math.max(0, this.tiredT - dt);
 
     this.marketBeacon.setAlpha(j.fish > 0 && !this.jobs?.current ? MathUtils.clamp(this.flight.pos.distanceTo(this.marketPos) / 10 - 0.3, 0, 1) : 0);
-    if (j.fish >= this.fishCap() && !this.jobs?.current && !this.fullNote) { this.fullNote = true; this.hud.goal('Pouch full: sell your fish at the fish market (green light)'); }
+    if (j.fish >= this.fishCap() && !this.jobs?.current && !this.fullNote && !this.finale?.isChasing) { this.fullNote = true; this.hud.goal('Pouch full: sell your fish at the fish market (green light)'); }
     if (j.fish < this.fishCap()) this.fullNote = false;
     this.chase.update(dt, this.flight, innerWidth < innerHeight);
     if (this.shake > 0) {

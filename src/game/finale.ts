@@ -27,6 +27,8 @@ export interface FinaleUI {
   hireGristle(): void;
   carryPlans(on: boolean): void;
   ending(): void;
+  /** Where the market notice board is (crew hiring). */
+  market: Vector3;
   save(): void;
 }
 
@@ -35,7 +37,9 @@ const BART = 'Uncle Bartleby';
 const SHOOS = 4;
 const SAB_SPOTS = ['old pier', 'fish market', 'boat 1', 'boat 2', 'fountain', 'cafe roof', 'bakery roof', 'roof 7', 'roof 21', 'piling 2'];
 const STAKES = ['roof 7', 'fountain', 'north roof', 'boat 2', 'fish market'];
-const DROP = new Vector3(-28, 0, 52); // deep water past the moored boats
+const DROP = new Vector3(-28, 0, 52);
+const NICE: Record<string, string> = { 'old pier': 'your old pier', 'fish market': 'the fish market', 'boat 1': 'the red boat', 'boat 2': 'the blue boat', fountain: 'the fountain', 'cafe roof': 'the café roof', 'bakery roof': 'the bakery roof', 'roof 7': 'a harbour roof', 'roof 21': 'a harbour roof', 'piling 2': 'a piling by the pier' };
+const free = (o: any) => o?.traverse?.((m: any) => { if (m.isMesh) { m.geometry?.dispose(); for (const x of Array.isArray(m.material) ? m.material : [m.material]) { x?.colorNode?.value?.dispose?.(); x?.dispose?.(); } } }); // deep water past the moored boats
 
 const line = (who: string, ask: string[], pick: string[], thanks: string[]) => ({
   name: who, kind: 'mouse', regular: true, story: true, likesThrills: true, tipMul: 0, unlock: 1,
@@ -84,6 +88,9 @@ export class Finale {
   private t = 0;
   private respawnAt = 0;
   private busy = false;
+  private ch4At = -1;
+  get isChasing() { return this.chasing; }
+  get talking() { return this.lock >= 50; }
 
   constructor(private scene: Scene, private j: PelicanJourney, private ui: FinaleUI, private places: Record<string, Vector3>, private home: Vector3) {
     scene.add(this.gristle.root);
@@ -106,6 +113,10 @@ export class Finale {
     if (j.chapter === 4 && this.c4 === 2 && this.gMode !== 'fleeing') {
       this.gPos.copy(this.places['main pier end']).add(new Vector3(-1.3, 0, -1.6));
       this.gYaw = Math.PI; this.gMode = 'perched'; this.gristle.root.visible = true;
+    } else if (j.story.gristle === 1 && j.chapter >= 5 && this.gMode !== 'arriving') {
+      // hired: he holds court at the main pier end in his new cap
+      this.gPos.copy(this.places['main pier end']).add(new Vector3(-1.5, 0, -0.5));
+      this.gYaw = Math.PI * 0.5; this.gMode = 'perched'; this.gristle.root.visible = true;
     } else if (!this.chasing && this.gMode !== 'arriving') { this.gMode = 'hidden'; this.gristle.root.visible = false; }
     // stakes
     if (j.chapter === 5 && this.c5 === 1 && !this.stakes.length) this.placeStakes();
@@ -113,6 +124,8 @@ export class Finale {
     // the Greyline tent from chapter 5's airlift on
     if (j.chapter === 5 && this.c5 >= 2 && !this.tent) this.buildTent();
     if (this.tent) this.tent.visible = j.chapter === 5 && this.c5 >= 2;
+    if (this.plans) this.plans.visible = this.c5 < 4;
+    this.ui.carryPlans(j.chapter === 5 && this.c5 === 4);
     // Bartleby waits at the village at the start of chapter 5
     if (j.chapter === 5 && this.c5 === 0 && !this.bart) {
       this.bart = makeCritter('mouse');
@@ -127,9 +140,10 @@ export class Finale {
   dispose() {
     this.timers.forEach(clearTimeout); this.timers = [];
     this.clearSabs(); this.clearStakes();
-    if (this.bart) this.scene.remove(this.bart.group);
-    if (this.tent) this.scene.remove(this.tent);
+    if (this.bart) { this.scene.remove(this.bart.group); free(this.bart.group); }
+    if (this.tent) { this.scene.remove(this.tent); free(this.tent); }
     this.scene.remove(this.gristle.root, this.plansBeacon.group, this.dropBeacon.group);
+    free(this.gristle.root);
     this.ui.carryPlans(false);
   }
 
@@ -139,7 +153,8 @@ export class Finale {
   // ------------------------------------------------------------------ chapter flow
   private check() {
     const j = this.j;
-    if (j.chapter === 4 && this.c4 === 0 && (j.crew?.length ?? 0) >= 1 && !this.busy) {
+    if (j.chapter === 4 && this.ch4At < 0) this.ch4At = this.t;
+    if (j.chapter === 4 && this.c4 === 0 && (j.crew?.length ?? 0) >= 2 && !this.busy && this.t - this.ch4At > 9) {
       this.busy = true;
       this.c4 = 1;
       this.sabCD = 6;
@@ -157,7 +172,7 @@ export class Finale {
     }
     if (j.chapter === 5) {
       // story passengers must always be somewhere
-      if (this.c5 === 2 && this.t > this.respawnAt) {
+      if (this.c5 === 2 && j.upgrades.nest >= 4 && this.t > this.respawnAt) {
         this.respawnAt = this.t + 5;
         const done = j.story.air ?? 0;
         AIRLIFT.forEach((a, i) => { if (!(done & (1 << i)) && !this.ui.hasJob(a.id)) this.ui.spawnStoryFlight(a, a.from, 'main pier end'); });
@@ -193,6 +208,7 @@ export class Finale {
     this.dropBeacon.setAlpha(this.j.chapter === 5 && this.c5 === 4 ? MathUtils.clamp(f.pos.distanceTo(DROP) / 15 - 0.2, 0, 1) : 0);
     for (const s of this.stakes) s.beacon.setAlpha(MathUtils.clamp(f.pos.distanceTo(s.g.position) / 10 - 0.3, 0, 1));
     if (this.bart) this.bart.anim(this.t, f.pos.distanceTo(this.bart.group.position) < 8 ? 1 : 0);
+    if (this.lock >= 50) return 'Listening...';
     if (this.lock || carrying) return null;
     const perched = f.mode === 'perched';
     const near = (p: Vector3, r: number) => Math.hypot(f.pos.x - p.x, f.pos.z - p.z) < r && Math.abs(f.pos.y - p.y) < 2.6;
@@ -213,7 +229,7 @@ export class Finale {
       const s = this.stakes.find((x) => near(x.g.position, 6));
       if (s) { if (action) this.pullStake(s); return 'Pull up the stake'; }
     }
-    if (j.chapter === 5 && this.c5 === 3 && perched && this.tent && near(this.tent.position, 5)) {
+    if (j.chapter === 5 && this.c5 === 3 && perched && this.tent && near(this.tent.position, 6.5)) {
       if (action) this.grabPlans();
       return 'Grab the plans';
     }
@@ -227,9 +243,17 @@ export class Finale {
   goal(carrying: boolean): string | null {
     const j = this.j;
     if (this.chasing) return null;
+    if (j.chapter === 4 && this.c4 === 0 && !carrying) {
+      if (!((j.builds.crewnests ?? 0) >= 1)) return 'Chapter goal: build crew nests at your village (12 twigs, 6 planks)';
+      if (!((j.upgrades.crewT ?? 0) >= 1)) return 'Chapter goal: buy the Hiring hall (Upgrades, Crew)';
+      if ((j.crew?.length ?? 0) < 2) return `Chapter goal: hire pilots at the market notice board (${j.crew?.length ?? 0}/2)`;
+      return null;
+    }
     if (j.chapter === 4 && this.c4 === 1) return `Shoo Gristle's gulls off your pickup spots (${Math.min(SHOOS, j.story.shoo ?? 0)}/${SHOOS})`;
     if (j.chapter === 4 && this.c4 === 2 && !carrying) return 'Gristle is waiting at the main pier end';
     if (j.chapter === 5 && this.c5 === 0 && !carrying) return 'Uncle Bartleby is waiting at your village';
+    if (j.chapter === 5 && this.c5 === 2 && j.upgrades.nest < 4) return 'Build the Pelican Air terminal (Upgrades, Home): the regulars will gather there first';
+    if (j.chapter === 5 && this.c5 === 2) return `Fly your regulars to the main pier end (${[0, 1, 2, 3].filter((k) => (j.story.air ?? 0) & (1 << k)).length}/4)`;
     if (j.chapter === 5 && this.c5 === 1) return `Pull up Greyline's survey stakes (${this.stakeCount()}/${STAKES.length})`;
     if (j.chapter === 5 && this.c5 === 3) return 'Grab the plans from the Greyline tent on the main pier';
     if (j.chapter === 5 && this.c5 === 4) return 'Drop the plans into the deep water past the boats';
@@ -248,6 +272,10 @@ export class Finale {
       return s ? { pos: s.pos, label: 'Gull' } : null;
     }
     if (j.chapter === 4 && this.c4 === 2) return { pos: this.gPos, label: 'Gristle' };
+    if (j.chapter === 4 && this.c4 === 0) {
+      if (!((j.builds.crewnests ?? 0) >= 1)) return { pos: this.home, label: 'Village' };
+      if ((j.upgrades.crewT ?? 0) >= 1 && (j.crew?.length ?? 0) < 2) return { pos: this.ui.market, label: 'Notice board' };
+    }
     if (j.chapter === 5 && this.c5 === 0 && this.bart) return { pos: this.bart.group.position, label: 'Bartleby' };
     if (j.chapter === 5 && this.c5 === 1) { const s = this.nearestOf(this.stakes, (x) => x.g.position); return s ? { pos: s.g.position, label: 'Stake' } : null; }
     if (j.chapter === 5 && this.c5 === 3 && this.tent) return { pos: this.tent.position, label: 'Plans' };
@@ -262,13 +290,14 @@ export class Finale {
     if (j.chapter === 4) return [
       ['Build crew nests at your village', (j.builds.crewnests ?? 0) >= 1],
       ['Open the hiring hall (Upgrades, Crew)', (j.upgrades.crewT ?? 0) >= 1],
-      ['Hire your first pilot (market notice board)', (j.crew?.length ?? 0) >= 1],
+      [`Hire two pilots (market notice board) (${Math.min(2, j.crew?.length ?? 0)}/2)`, (j.crew?.length ?? 0) >= 2],
       [`Shoo Gristle's gulls (${Math.min(SHOOS, st.shoo ?? 0)}/${SHOOS})`, (st.shoo ?? 0) >= SHOOS],
       ['Settle things with Gristle', this.c4 >= 3],
     ];
     if (j.chapter === 5) return [
       ['Hear Uncle Bartleby\'s plan', this.c5 >= 1],
       [`Pull up the survey stakes (${this.stakeCount()}/${STAKES.length})`, this.c5 >= 2],
+      ['Build the Pelican Air terminal (Upgrades, Home)', j.upgrades.nest >= 4],
       [`Airlift your regulars to the unveiling (${[0, 1, 2, 3].filter((k) => (st.air ?? 0) & (1 << k)).length}/4)`, this.c5 >= 3],
       ['Steal the plans', this.c5 >= 4],
       ['Sink them in the harbour', this.c5 >= 5],
@@ -277,7 +306,7 @@ export class Finale {
   }
 
   // ------------------------------------------------------------------ chapter 4: gulls
-  private clearSabs() { for (const s of this.sabs) this.scene.remove(s.g.root); this.sabs = []; }
+  private clearSabs() { for (const s of this.sabs) { this.scene.remove(s.g.root); free(s.g.root); } this.sabs = []; }
 
   private updateSabs(dt: number, f: Flight) {
     if (!(this.j.chapter === 4 && this.c4 === 1)) return;
@@ -293,7 +322,7 @@ export class Finale {
         g.root.position.copy(from);
         this.scene.add(g.root);
         this.sabs.push({ g, place: id, pos, leave: 0, from });
-        this.ui.toast(`A gull is squatting at ${id.replace(/^roof \d+/, 'a harbour roof')}`);
+        this.ui.toast(`A gull is squatting on ${NICE[id] ?? id}. Crew earn less while gulls bother the routes`);
       }
     }
     for (const s of [...this.sabs]) {
@@ -302,7 +331,7 @@ export class Finale {
         s.leave += dt;
         g.root.position.add(new Vector3(0, 6 * dt, 14 * dt).applyAxisAngle(new Vector3(0, 1, 0), g.root.rotation.y));
         g.fly(dt, 1, 0);
-        if (s.leave > 4) { this.scene.remove(g.root); this.sabs = this.sabs.filter((x) => x !== s); }
+        if (s.leave > 4) { this.scene.remove(g.root); free(g.root); this.sabs = this.sabs.filter((x) => x !== s); }
         continue;
       }
       // glide in, then stand guard, squawking at anything that comes close
@@ -344,17 +373,24 @@ export class Finale {
     await new Promise((r) => this.later(lines.length * 2700, r as any));
     const cost = 600;
     const pick = await this.ui.choose('Settle it with Gristle', 'Gristle is proud, broke and very loud. You could offer him a job, or chase him and his gulls out of the harbour for good.', [
-      { label: `Offer him a job (${cost} Coins signing bonus)`, disabled: this.j.coins < cost },
+      { label: `Offer him a job (${cost} Coins signing bonus${this.j.coins < cost ? `, you have ${this.j.coins}` : ''})`, disabled: this.j.coins < cost },
       { label: 'Chase him out of the harbour' },
+      { label: 'Think it over' },
     ]);
+    if (pick === 2) { this.lock = 2; this.ui.say('Take your time. I\'ll be right here. Being magnificent.', at, GRISTLE); return; }
     if (pick === 0 && this.j.coins >= cost) {
       this.j.coins -= cost;
+      this.j.story.gristle = 1;
+      this.ui.hireGristle();
+      this.endCh4('Gristle joins Pelican Air', 'Gull Express is no more. Its pilots now work for you.', false);
+      this.lock = 99;
       this.ui.say('...A job. With a cap? A REAL captain\'s cap?', at, GRISTLE);
       this.later(2800, () => this.ui.say('Fine. But I fly the harbour route. And nobody calls me Fish-lips.', at, GRISTLE));
       this.later(5600, () => {
-        this.ui.hireGristle();
-        this.endCh4('Gristle joins Pelican Air', 'Gull Express is no more. Its pilots now work for you.');
-        this.gFrom.copy(this.gPos); this.gTo.copy(this.gPos).add(new Vector3(-40, 25, 40)); this.gMode = 'arriving'; this.gT = 0;
+        this.lock = 0;
+        this.ui.banner('Gristle joins Pelican Air', 'Gull Express is no more. Its pilots now work for you.');
+        this.ui.sound('levelup');
+        this.later(4500, () => { this.ui.banner('Chapter 5: The takeover', 'Chapter 4 complete'); this.ui.sound('levelup'); this.sync(); });
       });
     } else {
       this.ui.say('Chase ME? HAH! Catch me if you can!', at, GRISTLE);
@@ -373,16 +409,18 @@ export class Finale {
     this.ui.sound('cheer');
   }
 
-  private endCh4(title: string, sub: string) {
+  /** Chapter 4 done: state and save first, celebration after (an app switch must not lose it). */
+  private endCh4(title: string, sub: string, announce = true) {
     this.chasing = false;
     this.c4 = 3;
     this.j.chapter = 5;
     this.lock = 0;
-    this.ui.reward(250, 10);
+    this.ui.reward(1500, 10);
+    this.ui.save();
+    if (!announce) return;
     this.ui.banner(title, sub);
     this.ui.sound('levelup');
     this.later(4500, () => { this.ui.banner('Chapter 5: The takeover', 'Chapter 4 complete'); this.ui.sound('levelup'); this.sync(); });
-    this.ui.save();
   }
 
   private updateGristle(dt: number, f: Flight) {
@@ -402,7 +440,7 @@ export class Finale {
       const total = this.chase.getLength();
       const dist = f.pos.distanceTo(this.gPos);
       // he's fast when you're close and dawdles when you fall back, so a good chase is always on
-      const v = MathUtils.clamp(6 + (30 - dist) * 0.12, 6, 11.5);
+      const v = MathUtils.clamp(7 + (30 - dist) * 0.3, 7, 13.8);
       this.chaseS = (this.chaseS + v * dt) % total;
       const u = this.chaseS / total;
       const p = this.chase.getPointAt(u), q = this.chase.getPointAt((u + 0.005) % 1);
@@ -411,14 +449,16 @@ export class Finale {
       const turn = MathUtils.euclideanModulo(yaw - this.gYaw + Math.PI, Math.PI * 2) - Math.PI;
       this.gYaw += turn * Math.min(1, dt * 6);
       g.fly(dt, q.y > p.y ? 1 : 0.3, MathUtils.clamp(-turn * 3, -0.7, 0.7));
-      if (f.mode !== 'perched' && dist < 16) { this.chaseHeld += dt; this.chaseLost = 0; }
+      // only counts while you're on his tail, not out in front of him
+      const behind = (f.pos.x - p.x) * (q.x - p.x) + (f.pos.z - p.z) * (q.z - p.z) < 0;
+      if (f.mode !== 'perched' && dist < 16 && behind) { this.chaseHeld += dt; this.chaseLost = 0; }
       else this.chaseLost += dt;
-      this.ui.goal(dist < 16 ? `On his tail! ${Math.ceil(Math.max(0, 25 - this.chaseHeld))}s to go` : `Catch up with Gristle! (${Math.round(dist)} m)`);
+      this.ui.goal(dist < 16 && !behind ? 'Too far ahead! Get behind him' : dist < 16 ? `On his tail! ${Math.ceil(Math.max(0, 25 - this.chaseHeld))}s to go` : `Catch up with Gristle! (${Math.round(dist)} m)`);
       if (this.chaseHeld >= 25) {
         this.ui.say('ENOUGH! You win! The harbour is yours! We\'re going to... the landfill. It\'s nice there.', this.gPos, GRISTLE);
         this.gFrom.copy(this.gPos); this.gTo.copy(this.gPos).add(new Vector3(-120, 40, 160)); this.gMode = 'arriving'; this.gT = 0;
         this.endCh4('Gristle flies off', 'Gull Express has left the harbour for good');
-      } else if (this.chaseLost > 9) {
+      } else if (this.chaseLost > 12) {
         this.chasing = false;
         this.lock = 2;
         this.ui.toast('Gristle got away. He went back to the main pier to gloat');
@@ -477,7 +517,7 @@ export class Finale {
     });
   }
 
-  private clearStakes() { for (const s of this.stakes) this.scene.remove(s.g, s.beacon.group); this.stakes = []; }
+  private clearStakes() { for (const s of this.stakes) { this.scene.remove(s.g, s.beacon.group); } this.stakes = []; }
 
   private pullStake(s: { id: string; g: Group; beacon: Beacon }) {
     const i = STAKES.indexOf(s.id);
@@ -555,8 +595,8 @@ export class Finale {
     this.ui.say('(Splash.)', f.pos.clone().setY(0.5), '');
     this.ui.reward(1000, 20);
     this.ui.goal('The harbour is safe. Pelican Air flies on');
-    this.later(1500, () => { this.ui.banner('The plans are gone', 'Greyline gives up on the harbour'); this.ui.sound('levelup'); });
-    this.later(6000, () => this.ui.ending());
+    this.later(900, () => { this.ui.banner('The plans are gone', 'Greyline gives up on the harbour'); this.ui.sound('levelup'); });
+    this.later(1600, () => this.ui.ending());
     this.sync();
     this.ui.save();
   }
