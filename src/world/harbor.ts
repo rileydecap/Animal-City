@@ -309,9 +309,9 @@ export class Harbor {
     const r = this.rnd;
     const lots = [
       { x: -40, w: 14, d: 10, h: 7, paint: 0xe6dcc4, roof: 'shingles', market: false },
-      { x: -22, w: 18, d: 12, h: 8.5, paint: 0x2f5d7c, roof: 'corr', market: true },
-      { x: -5, w: 9, d: 9, h: 9.5, paint: 0xa8402f, roof: 'shingles', market: false },
-      { x: 7, w: 11, d: 10, h: 7.5, paint: 0x4f7a5a, roof: 'shingles', market: false },
+      { x: -22, w: 18, d: 12, h: 8.5, paint: 0x41606f, roof: 'corr', market: true },
+      { x: -5, w: 9, d: 9, h: 9.5, paint: 0x934a3d, roof: 'shingles', market: false },
+      { x: 7, w: 11, d: 10, h: 7.5, paint: 0x5b7363, roof: 'shingles', market: false },
       { x: 21, w: 15, d: 14, h: 10.5, paint: 0x8a8276, roof: 'corr', market: false },
       { x: 38, w: 12, d: 10, h: 8, paint: 0xe6dcc4, roof: 'shingles', market: false },
     ];
@@ -335,6 +335,24 @@ export class Harbor {
         p.castShadow = p.receiveShadow = true;
         g.add(p);
       }
+      // brick chimney on the ridge side, and a downpipe at the front corner
+      if (L.roof === 'shingles') {
+        const cx = L.w * 0.22 * (L.x % 2 === 0 ? 1 : -1);
+        const ch = new Mesh(worldUV(new BoxGeometry(0.8, rh + 1.6, 0.8), 0.5), makePBR(Tex.stone(), { tint: 0x8a5a48, repeat: [1, 1], porosity: 0.5 }));
+        ch.position.set(cx, L.h + (rh + 1.6) / 2 - 0.2, -L.d * 0.15);
+        g.add(ch);
+        const cap = new Mesh(new BoxGeometry(1.0, 0.15, 1.0), new MeshStandardNodeMaterial({ color: 0x3a3631, roughness: 0.8 }));
+        cap.position.set(cx, L.h + rh + 1.45, -L.d * 0.15);
+        g.add(cap);
+      }
+      const pipeMat = new MeshStandardNodeMaterial({ color: 0x4a4d4f, roughness: 0.45, metalness: 0.6 });
+      const pipe = new Mesh(new CylinderGeometry(0.07, 0.07, L.h, 8), pipeMat);
+      pipe.position.set(L.w / 2 - 0.15, L.h / 2, L.d / 2 + 0.1);
+      g.add(pipe);
+      const gutter = new Mesh(new CylinderGeometry(0.09, 0.09, L.d + 0.6, 8), pipeMat);
+      gutter.rotation.x = Math.PI / 2;
+      gutter.position.set(L.w / 2 + 0.1, L.h - 0.05, 0);
+      g.add(gutter);
       // gable triangle
       const gable = new Mesh(gableGeo(L.w, rh), walls.material);
       gable.position.set(0, L.h, L.d / 2);
@@ -409,6 +427,8 @@ export class Harbor {
       k.fillStyle = '#1d3a4f'; k.fillRect(0, 0, 1024, 160);
       k.strokeStyle = '#e9dcc0'; k.lineWidth = 8; k.strokeRect(12, 12, 1000, 136);
       k.fillStyle = '#efe4c8'; k.font = 'bold 92px Georgia, serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
+      let fs = 92; k.font = `bold ${fs}px Georgia, serif`;
+      while (k.measureText('HARBOR FISH MARKET').width > 930 && fs > 40) { fs -= 2; k.font = `bold ${fs}px Georgia, serif`; }
       k.fillText('HARBOR FISH MARKET', 512, 84);
       // weathering speckle
       for (let i = 0; i < 2500; i++) { k.fillStyle = `rgba(20,30,35,${Math.random() * 0.25})`; k.fillRect(Math.random() * 1024, Math.random() * 160, 2, 2); }

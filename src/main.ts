@@ -159,11 +159,13 @@ async function boot() {
     // Exposure: open up at night and in heavy fog, like a camera would.
     const targetExp = MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * (1 - Math.exp(-dt * 2));
-    pipeline.setBloom(MathUtils.lerp(0.55, 0.16, env.daylight), MathUtils.lerp(0.55, 0.9, env.daylight));
+    pipeline.setBloom(MathUtils.lerp(0.55, 0.06, env.daylight), MathUtils.lerp(0.55, 3.2, env.daylight));
     // Shallow depth of field on the pelican when close (wildlife lens look).
     const d = camera.position.distanceTo(controls.target);
     pipeline.focusDistance.value = d;
     pipeline.bokeh.value = preset.dof ? MathUtils.clamp(2.2 - d * 0.25, 0, 1.6) : 0;
+    // The DoF composite blends in half-res fields by CoC even at bokeh 0, so push the in-focus range out when it's off.
+    pipeline.focalLength.value = pipeline.bokeh.value > 0.05 ? 3.5 : 1e5;
 
     pipeline.render();
 
