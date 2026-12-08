@@ -14,6 +14,7 @@ import type { Harbor } from '../world/harbor';
 import { Market, stallUnder, STALLS, ZONE, type Loot } from './market';
 import { Sewer, SEWER, LEDGE, DUKE_X, DOOR_X, sewerDist } from './sewer';
 import { Burrow } from './burrow';
+import { Greyline, DUKE_UNDER, STAKES, STAKE_Y0, VAULT } from './greyline';
 import { type Digger, SHIFT, SITES, DIG_TRAITS, crewRoom, digCandidate, haul, stars } from './moleCrew';
 import { MOLE_TRACKS, REP_LEVELS, repLevel, moleOwned, moleNext, moleBlocker, moleCanBuy } from './moleTracks';
 
@@ -125,6 +126,14 @@ export class MoleGame {
   private trees: Vector3[] = [];
   private houses: Array<{ min: Vector3; max: Vector3 }> = [];
   readonly burrow: Burrow;
+  readonly grey = new Greyline();
+  /** Red Sense glows for story targets: under the Duke's throne, the stakes, the vault. */
+  private storyGlows: Sprite[] = [];
+  /** The Duke's court collapsing: a short scene in the sewer. */
+  private cine: { t: number } | null = null;
+  /** Pulling a stake: which one, and how far. */
+  private pulling: { i: number; t: number } | null = null;
+  private goalT = 0;
   /** Riding the rail cart: 0..1 along the rails, and which way. */
   private ride: { t: number; dir: 1 | -1 } | null = null;
   private upTab = 0;
@@ -166,7 +175,11 @@ export class MoleGame {
     st.shift ??= Math.floor(j.playtime / SHIFT);
     this.burrow = new Burrow(this.soil, HOME);
     this.burrow.cartAt = st.cartAt ?? 0;
-    d.scene.add(this.burrow.root, this.burrow.lightRoot);
+    d.scene.add(this.burrow.root, this.burrow.lightRoot, this.grey.root, this.grey.lightRoot);
+    if (st.war && st.boss) this.sewer.courtGone();
+    if (st.gv) this.grey.openVault(this.soil, false);
+    if (st.plans) this.grey.plansTaken();
+    this.refreshStory();
     this.applyUpgrades();
     // camera trail: back along the heading while that's open tunnel, else stay on the mole
     // walk back along the tunnel, bending with it, so the camera starts behind the mole
@@ -205,6 +218,8 @@ export class MoleGame {
     this.market.dispose();
     this.d.scene.remove(this.sewer.root, this.sewer.lightRoot); this.sewer.dispose();
     this.d.scene.remove(this.burrow.root, this.burrow.lightRoot); this.burrow.dispose();
+    this.d.scene.remove(this.grey.root, this.grey.lightRoot); this.grey.dispose();
+    for (const sp of this.storyGlows) this.d.scene.remove(sp);
     for (const sp of this.waterGlows) this.d.scene.remove(sp);
     this.menu?.root.remove();
     this.hills.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
@@ -300,17 +315,17 @@ export class MoleGame {
   }
 
   // ------------------------------------------------------------------ worms and finds
-  private glowMats: Partial<Record<'worm' | 'find' | 'stall' | 'water', SpriteNodeMaterial>> = {};
+  private glowMats: Partial<Record<'worm' | 'find' | 'stall' | 'water' | 'red', SpriteNodeMaterial>> = {};
   private glowSprite(kind: 'worm' | 'find') {
     const s = new Sprite(this.glowMats[kind] ??= this.glowMat(kind));
     s.renderOrder = 9;
     s.scale.setScalar(kind === 'worm' ? 0.35 : 0.5);
     return s;
   }
-  private glowMat(kind: 'worm' | 'find' | 'stall' | 'water') {
+  private glowMat(kind: 'worm' | 'find' | 'stall' | 'water' | 'red') {
     const m = new SpriteNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: AdditiveBlending, fog: false });
     const r = uv().sub(0.5).length();
-    const c = kind === 'worm' ? vec3(1.0, 0.45, 0.55) : kind === 'water' ? vec3(0.35, 0.6, 1.0).mul(0.6) : kind === 'stall' ? vec3(0.5, 0.9, 0.4).mul(0.6) : vec3(1.0, 0.8, 0.35);
+    const c = kind === 'red' ? vec3(1.0, 0.22, 0.12).mul(0.8) : kind === 'worm' ? vec3(1.0, 0.45, 0.55) : kind === 'water' ? vec3(0.35, 0.6, 1.0).mul(0.6) : kind === 'stall' ? vec3(0.5, 0.9, 0.4).mul(0.6) : vec3(1.0, 0.8, 0.35);
     m.colorNode = c.mul(smoothstep(0.5, 0.0, r).pow(2)).mul(this.uSenseA.mul(0.85).add(0.15)).mul(sin(time.mul(kind === 'worm' ? 4 : 2)).mul(0.15).add(0.85));
     // additive: write nothing into the normal / velocity targets, or the AO draws a dark box around it
     m.mrtNode = mrt({ normal: vec4(0), velocity: vec4(0), metalrough: vec2(0) });
@@ -413,6 +428,8 @@ export class MoleGame {
       const hide = () => { if (!this.up) { this.market.root.visible = false; this.hole.visible = false; } if (!this.down) this.sewer.setActive(false); };
       if (this.d.compile) this.d.compile().then(hide, hide); else hide();
     }
+    if (this.cine) return this.updateCine(dt);
+    if (this.pulling) return this.updatePull(dt);
     if (this.ride) return this.updateRide(dt);
     if (this.down) return this.updateDown(dt);
     if (this.up) return this.updateUp(dt);
@@ -521,6 +538,9 @@ export class MoleGame {
       } else if (dd > 30) this.removeGlow(g);
     }
     for (const sp of this.stallGlows) sp.visible = this.sense > 0.2 && sp.position.distanceTo(this.pos) < 40;
+    for (const sp of this.storyGlows) sp.visible = this.sense > 0.2 && sp.position.distanceTo(this.pos) < 45;
+    this.storyTick(dt);
+    if (this.cine) return null;
     for (const sp of this.waterGlows) sp.visible = this.sense > 0.2 && sp.position.distanceTo(this.pos) < 30;
     { const head = this.pos.clone().addScaledVector(fwd, 0.24); this.sewerAt = sewerDist(head) < SEWER.r + 0.3 ? head : null; }
     this.popStall = this.pos.y > G - 1.0 && stallUnder(this.pos, 0.15) >= 0 ? stallUnder(this.pos, 0.15) : -1;
@@ -573,6 +593,16 @@ export class MoleGame {
   /** Compass target: Biscuit's hatch when carrying valuables, the nearest worm when hungry, else home. */
   private target(): { pos: Vector3; label: string } | null {
     const j = this.j;
+    const st = j.story;
+    if (j.chapter === 4 && !st.boss && st.war) return { pos: DUKE_UNDER, label: 'Throne' };
+    if (j.chapter === 4 && !st.boss && !st.war && j.upgrades.burrow >= 4 && j.crew.length >= 3 && st.sewer) return { pos: new Vector3(st.bwx, SEWER.y, st.bwz), label: 'Sewer' };
+    if (st.report && this.pulledCount() < STAKES.length) {
+      let best: Vector3 | null = null, bd = 1e9;
+      STAKES.forEach(([x, z], i) => { if ((st.stakesP ?? 0) & (1 << i)) return; const v = new Vector3(x, G - 1.4, z), dd = v.distanceTo(this.pos); if (dd < bd) { bd = dd; best = v; } });
+      if (best && bd > 1) return { pos: best, label: 'Stake' };
+    }
+    if (st.gv && !st.plans) return { pos: VAULT, label: 'Greyline' };
+    if (st.plans && !st.sunk && st.sewer) return { pos: new Vector3(st.bwx, SEWER.y, st.bwz), label: 'Sewer' };
     if (this.carrying() > 0) {
       const ws = j.upgrades.burrow >= 3 && this.pos.distanceTo(this.burrow.workshop) < this.pos.distanceTo(CELLAR);
       const at = ws ? this.burrow.workshop : CELLAR;
@@ -605,6 +635,7 @@ export class MoleGame {
   // ------------------------------------------------------------------ actions and story
   private action(pressed: boolean): string | null {
     const j = this.j, st = j.story, B = this.burrow;
+    { const a = this.storyAction(pressed); if (a) return a; }
     const flat = (p: Vector3, r: number, dy = 1.2) => Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < r && Math.abs(this.pos.y - p.y) < dy;
     if (j.upgrades.burrow >= 5) {
       if (this.pos.distanceTo(B.railA) < 0.55) { if (pressed) this.startRide(1); return 'Ride the cart to the sewer'; }
@@ -859,7 +890,7 @@ export class MoleGame {
       n.z = MathUtils.clamp(n.z, LEDGE.z0 + 0.06, LEDGE.z1 - 0.04);
       // round the Duke's throne, not through it
       // round the Duke, his guards and the doorman, not through them
-      for (const [ox, oz, r] of [[DUKE_X, LEDGE.z0 + 0.1, 0.24], [DUKE_X - 0.42, LEDGE.z0 + 0.12, 0.2], [DUKE_X + 0.42, LEDGE.z0 + 0.12, 0.2], [DOOR_X + 0.32, LEDGE.z0 + 0.12, 0.14]]) {
+      for (const [ox, oz, r] of [...(this.sewer.court.visible ? [[DUKE_X, LEDGE.z0 + 0.1, 0.24], [DUKE_X - 0.42, LEDGE.z0 + 0.12, 0.2], [DUKE_X + 0.42, LEDGE.z0 + 0.12, 0.2]] : []), [DOOR_X + 0.32, LEDGE.z0 + 0.12, 0.14]]) {
         const dx = n.x - ox, dz = n.z - oz, d = Math.hypot(dx, dz);
         if (d < r) { if (d < 1e-4) n.x = ox - r; else { n.x = ox + (dx / d) * r; n.z = oz + (dz / d) * r; } }
       }
@@ -893,17 +924,18 @@ export class MoleGame {
     if (u.t < 0.5) return null;
     // offer whichever is nearest
     const opts: Array<[number, number, string, () => void]> = [
-      [DUKE_X, 0.7, j.story.duke ? 'Greet The Duke' : 'Talk to The Duke', () => this.openDuke()],
+      ...(this.sewer.court.visible ? [[DUKE_X, 0.7, j.story.duke ? 'Greet The Duke' : 'Talk to The Duke', () => this.openDuke()] as [number, number, string, () => void]] : []),
       [DOOR_X, 0.55, 'Knock on the market door', () => this.openMarket()],
       [u.breach.x, 0.45, 'Climb back into your tunnel', () => this.leaveSewer()],
     ];
     let best: (typeof opts)[number] | null = null;
     for (const o of opts) if (Math.abs(this.pos.x - o[0]) < o[1] && (!best || Math.abs(this.pos.x - o[0]) < Math.abs(this.pos.x - best[0]))) best = o;
+    if (j.story.plans && !j.story.sunk && (!best || best[0] === u.breach.x)) { if (inp.action) this.sinkPlans(); return 'Drop the plans in the water'; }
     if (best) { if (inp.action) { best[3](); return null; } return best[2]; }
     return this.eatAction(inp.action);
   }
 
-  private dukeCut() { return this.j.story.duke ? 1 : 0.7; }
+  private dukeCut() { return this.j.story.boss ? 1.1 : this.j.story.duke ? 1 : 0.7; }
 
   private showMenu(cls: string, title: string, html: string, onClick: (b: HTMLElement) => void) {
     this.menu?.root.remove();
@@ -923,6 +955,37 @@ export class MoleGame {
     const j = this.j, st = j.story;
     const first = !st.dukeMet;
     st.dukeMet = 1;
+    if (j.chapter >= 4 && !st.boss && j.upgrades.burrow >= 4 && j.crew.length >= 3) {
+      const say = (t: string) => this.d.hud.say(t, this.sewer.duke.root.position.clone().add(new Vector3(0, 0.3, 0)), 'The Duke');
+      const html = () => `<p class="owner">The Duke doesn't look up from his sardine tin.</p>
+        <p class="owner">"A burrow with a <b>map room</b>, I hear. Diggers on the payroll. Hauls going up and down MY tunnels. That's not a little digger any more, that's <b>competition</b>."</p>
+        <p class="owner">"So. Three in ten of every haul, from now on. Or you buy these tunnels off me, lock, stock and drainpipe, for <b>1500 Coins</b>."</p>
+        <p class="fine">You have ${j.coins} Coins. Or you could refuse, and find out what's under his throne.</p>
+        <button type="button" class="primary wide" data-x="buy" ${j.coins < 1500 ? 'disabled' : ''}>${j.coins < 1500 ? `Buy his tunnels: 1500 Coins (you need ${1500 - j.coins} more)` : 'Buy his tunnels: 1500 Coins'}</button>
+        <button type="button" class="primary wide" data-x="war">Refuse</button>`;
+      this.showMenu('moleduke', 'The Duke', html(), (b) => {
+        if (b.dataset.x === 'buy' && j.coins >= 1500) {
+          j.coins -= 1500; st.boss = 1; st.war = 1;
+          this.d.hud.setCoins(j.coins, 0, true);
+          this.closeSell();
+          say('Fine. FINE. The tunnels are yours. I am retiring. To the seaside.');
+          setTimeout(() => { this.sewer.courtGone(); this.d.hud.banner('You bought the Duke out', 'His tunnels are yours'); this.d.audio.play('levelup'); this.refreshStory(); }, 2500);
+          this.d.save();
+        } else if (b.dataset.x === 'war') {
+          st.war = 1;
+          this.closeSell();
+          say('Refuse? REFUSE? Guards, remember that face.');
+          this.d.hud.banner('Refused The Duke', 'Dig under his throne');
+          this.refreshStory();
+          this.d.save();
+        }
+      });
+      return;
+    }
+    if (st.war && !st.boss) {
+      this.showMenu('moleduke', 'The Duke', `<p class="owner">"Still here, little digger? My guards are watching every tunnel. You'll never touch this throne."</p><p class="fine">Dig under the ledge below his throne, from your tunnels. The spot glows red in Sense.</p>`, () => {});
+      return;
+    }
     if (st.duke) {
       this.showMenu('moleduke', 'The Duke', `<p class="owner">"Our little digger. Business good? Of course it is. You're under my protection."</p><p class="fine">You've paid your dues. Sell at the Animal Market at full rates.</p>`, () => {});
       return;
@@ -1176,6 +1239,170 @@ export class MoleGame {
     render();
   }
 
+  // ------------------------------------------------------------------ chapters 4-5: the Duke's tunnels, Greyline (M4)
+  private pulledCount() { const b = this.j.story.stakesP ?? 0; return STAKES.reduce((n, _, i) => n + ((b >> i) & 1), 0); }
+
+  /** Rebuild the red Sense glows and stake visibility from the story flags. */
+  private refreshStory() {
+    const st = this.j.story;
+    for (const sp of this.storyGlows) this.d.scene.remove(sp);
+    this.storyGlows = [];
+    const glow = (p: Vector3, size: number) => { const sp = new Sprite(this.glowMats.red ??= this.glowMat('red')); sp.renderOrder = 9; sp.scale.setScalar(size); sp.position.copy(p); sp.visible = false; this.d.scene.add(sp); this.storyGlows.push(sp); };
+    if (st.war && !st.boss) glow(DUKE_UNDER, 1.4);
+    if (st.report) STAKES.forEach(([x, z], i) => { if (!((st.stakesP ?? 0) & (1 << i))) glow(new Vector3(x, G - 1.4, z), 1.6); });
+    if (st.gv && !st.plans) glow(VAULT, 2.2);
+    this.grey.setStakes(st.stakesP ?? 0, !!st.report);
+  }
+
+  /** Story checks while digging: the throne collapse, the crew's news, finding stakes. */
+  private storyTick(dt: number) {
+    const j = this.j, st = j.story;
+    if (st.war && !st.boss && this.pos.distanceTo(DUKE_UNDER) < 0.65) { this.startCollapse(); return; }
+    if (st.boss && !st.report) {
+      st.reportT = (st.reportT ?? 0) + dt;
+      if (st.reportT > 6) {
+        st.report = 1;
+        const who = j.crew[0]?.name ?? 'Clod';
+        this.d.hud.banner('News from the crew', 'Greyline survey stakes');
+        this.d.hud.say(`Boss! Humans in hard hats are hammering steel spikes into the ground all over Old Town. Greyline, it says.`, this.pos.clone().add(new Vector3(0, 0.3, 0)), who);
+        this.d.audio.play('levelup');
+        this.refreshStory();
+        this.d.hud.goal(this.goal());
+        this.d.save();
+      }
+    }
+    if (st.report && !st.stakeSeen) {
+      for (const [x, z] of STAKES) if (Math.hypot(this.pos.x - x, this.pos.z - z) < 1.4 && this.pos.y < G - 0.4) { st.stakeSeen = 1; this.d.hud.toast('A steel stake, driven deep. Greyline Survey · DO NOT REMOVE'); this.checkChapter(); break; }
+    }
+    this.goalT += dt;
+    if (this.goalT > 1 && j.chapter >= 4) { this.goalT = 0; this.d.hud.goal(this.goal(), false); }
+  }
+
+  private startCollapse() {
+    const st = this.j.story;
+    this.cine = { t: 0 };
+    this.sewer.setActive(true);
+    this.soil.root.visible = false; this.burrow.root.visible = false; this.mole.root.visible = false;
+    for (const g of this.glows) { g.sprite.visible = false; if (g.mesh) g.mesh.visible = false; }
+    for (const sp of this.storyGlows) sp.visible = false;
+    document.body.classList.add('mole-ride');
+    st.collapse = 1;
+    this.d.audio.play('bump');
+    const cam = this.d.camera;
+    cam.position.set(DUKE_X - 1.8, LEDGE.y + 0.4, LEDGE.z0 + 0.3);
+    cam.lookAt(DUKE_X, LEDGE.y + 0.05, LEDGE.z0 + 0.2);
+    this.light.intensity = 0.4; this.light.position.copy(cam.position);
+  }
+
+  private updateCine(dt: number): string | null {
+    const c = this.cine!, st = this.j.story, cam = this.d.camera;
+    c.t += dt;
+    const k = MathUtils.clamp((c.t - 1.4) / 2.4, 0, 1);
+    if (c.t < 4.2) this.sewer.sinkCourt(k);
+    this.sewer.update(dt, this.j.playtime, c.t < 1.4);
+    if (c.t - dt < 0.3 && c.t >= 0.3) this.d.hud.say('What is that scratching? Guards!', new Vector3(DUKE_X, LEDGE.y + 0.4, LEDGE.z0), 'The Duke');
+    if (c.t - dt < 2.0 && c.t >= 2.0) { this.d.hud.say('My THRONE! Noooo!', new Vector3(DUKE_X, LEDGE.y + 0.2, LEDGE.z0 + 0.4), 'The Duke'); this.d.audio.play('drop'); }
+    const shake = k > 0 && k < 1 ? 0.012 : 0;
+    cam.position.set(DUKE_X - 1.8 + (Math.random() - 0.5) * shake, LEDGE.y + 0.4 + (Math.random() - 0.5) * shake, LEDGE.z0 + 0.3);
+    cam.lookAt(DUKE_X + k * 0.45, LEDGE.y + 0.05 - k * 0.15, LEDGE.z0 + 0.2 + k * 0.3);
+    this.light.position.copy(cam.position); this.light.intensity = 0.6;
+    this.d.hud.update(dt, cam, { stamina: this.j.stamina, staminaMax: 100, heading: this.yaw, target: null, birdPos: this.pos });
+    if (c.t > 5.2) {
+      this.cine = null;
+      st.boss = 1;
+      this.sewer.courtGone();
+      this.sewer.setActive(false);
+      this.soil.root.visible = true; this.burrow.root.visible = true; this.mole.root.visible = true;
+      document.body.classList.remove('mole-ride');
+      this.light.intensity = this.lampI();
+      cam.position.copy(this.trail[Math.min(this.trail.length - 1, 20)]).add(new Vector3(0, 0.1, 0));
+      this.d.hud.banner('The Duke is sunk', 'His tunnels are yours');
+      this.d.audio.play('levelup');
+      this.refreshStory();
+      this.d.hud.goal(this.goal());
+      this.d.save();
+    }
+    return null;
+  }
+
+  private updatePull(dt: number): string | null {
+    const p = this.pulling!, j = this.j, st = j.story;
+    p.t += dt;
+    this.grey.sinkStake(p.i, Math.min(1, p.t / 1.6));
+    this.mole.dig = 1; this.mole.update(dt);
+    this.d.hud.update(dt, this.d.camera, { stamina: j.stamina, staminaMax: 100, heading: this.yaw, target: null, birdPos: this.pos });
+    if (p.t >= 1.6) {
+      this.pulling = null;
+      st.stakesP = (st.stakesP ?? 0) | (1 << p.i);
+      st.stakeSeen = 1;
+      const n = this.pulledCount();
+      this.d.audio.play('coin');
+      this.d.hud.toast(`Pulled a survey stake (${n}/${STAKES.length}). Greyline won't know where anything goes`);
+      j.story.rep = (j.story.rep ?? 0) + 40;
+      if (n >= STAKES.length && !st.gv) {
+        st.gv = 1;
+        this.grey.openVault(this.soil, true);
+        setTimeout(() => { this.d.hud.banner('Every stake is gone', "Now for Greyline's plans"); this.d.audio.play('levelup'); }, 1200);
+      }
+      this.refreshStory();
+      this.checkChapter();
+      this.d.hud.goal(this.goal());
+      this.d.save();
+    }
+    return null;
+  }
+
+  /** Story actions in the tunnels: pull a stake, take the plans. */
+  private storyAction(pressed: boolean): string | null {
+    const st = this.j.story;
+    if (st.report) for (let i = 0; i < STAKES.length; i++) {
+      const [x, z] = STAKES[i];
+      if ((st.stakesP ?? 0) & (1 << i)) continue;
+      if (Math.hypot(this.pos.x - x, this.pos.z - z) < 0.5 && this.pos.y > STAKE_Y0 - 0.25 && this.pos.y < G - 0.4) {
+        if (pressed) { this.pulling = { i, t: 0 }; this.d.audio.play('bump'); }
+        return 'Pull out the survey stake';
+      }
+    }
+    if (st.gv && !st.plans && this.pos.distanceTo(VAULT) < 1.1) {
+      if (pressed) {
+        st.plans = 1;
+        this.grey.plansTaken();
+        this.refreshStory();
+        this.d.hud.banner("Greyline's plans", 'Old Town Mall & Parking');
+        this.d.audio.play('levelup');
+        this.d.hud.goal(this.goal());
+        this.d.save();
+      }
+      return 'Take the Greyline plans';
+    }
+    return null;
+  }
+
+  /** In the sewer with the plans: let the water have them. The mole's ending. */
+  private sinkPlans() {
+    const j = this.j, st = j.story;
+    st.sunk = 1;
+    j.chapter = 6;
+    this.d.audio.play('drop');
+    this.d.hud.banner('The plans are gone', 'Greyline gives up on Old Town');
+    this.d.save();
+    setTimeout(() => this.showEnding(), 2600);
+  }
+
+  private showEnding() {
+    const j = this.j;
+    j.story.endSeen = 1;
+    this.showMenu('moleend', 'The mole of Old Town', `
+      <p class="owner">The drawing tube bobbed twice, turned slowly, and went off down the old sewer toward the sea. Greyline's surveyors came back on Monday to find no stakes, no plans, and a square that seemed to have quietly moved twenty centimetres to the left.</p>
+      <p>By the end of the month the mall was "under review". By the end of the year nobody at Greyline would say the words Old Town out loud.</p>
+      <p>Underneath, the market goes on. The diggers dig. Biscuit's runner rattles down the speaking tube twice a day. And every rat in the sewers knows whose tunnels these are.</p>
+      <h3>${esc(j.name)}'s story</h3>
+      <p class="fine">${Math.floor(j.story.dug ?? 0)} m dug · ${j.story.worms ?? 0} worms eaten · ${j.crew.length} diggers · reputation ${REP_LEVELS[repLevel(j.story.rep ?? 0) - 1].name} · ${Math.round(j.playtime / 60)} minutes underground</p>
+      <p class="fine">The dog's story is still to come. Free digging continues: max every upgrade, grow the crew and find every Treasure.</p>`, () => {});
+    const done = this.menu!.q('[data-a="back"]');
+    done.textContent = 'Keep digging';
+  }
+
   goal(): string {
     const j = this.j, st = j.story;
     if (j.chapter === 1) {
@@ -1198,11 +1425,32 @@ export class MoleGame {
       if (Object.keys(j.haul).length) return "Collect your crew's haul at the nest";
       return `Your digger is out under the square. The haul comes home when the shift ends (${(SHIFT - (j.playtime % SHIFT)) | 0} s)`;
     }
+    if (j.chapter === 4) {
+      if (!st.boss) {
+        if (j.upgrades.burrow < 4 || j.crew.length < 3) return `Become a real boss: dig the Burrow HQ${j.upgrades.burrow >= 4 ? ' ✓' : ''} and hire 3 diggers (${Math.min(3, j.crew.length)}/3)`;
+        if (!st.war) return 'The Duke has heard about your crew. Go and see him in the sewer';
+        return "Dig under The Duke's throne from below. The spot glows red in Sense";
+      }
+      if (!st.report) return 'The tunnels are yours. Your crew have news';
+      return 'Your crew saw humans hammering steel stakes into the ground. Find one (red in Sense)';
+    }
+    if (j.chapter === 5) {
+      const n = this.pulledCount();
+      if (n < STAKES.length) return `Pull up Greyline's survey stakes (${n}/${STAKES.length}). They glow red in Sense`;
+      if (!st.plans) return j.upgrades.claws < 2 ? "Greyline's site office is the plain house at the north end of the west row. Its foundation needs Diamond-edge claws" : "Dig into the basement under Greyline's site office (west row, north end) and take the plans";
+      if (!st.sunk) return 'Take the plans down to the sewer and drop them in the water';
+    }
+    if (j.chapter >= 6) return 'Free digging: max every upgrade, grow the crew and find every Treasure';
     return `Chapter 4 arrives in the next update. ${j.upgrades.burrow >= 4 ? 'Grow the crew and keep selling' : 'Grow the crew, dig the HQ and keep selling'}`;
   }
 
   private checkChapter() {
     const j = this.j, st = j.story;
+    if (j.chapter === 4 && st.boss && st.stakeSeen) {
+      j.chapter = 5;
+      setTimeout(() => { this.d.hud.banner('Chapter 4 complete', 'The boss'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); }, 1800);
+      this.d.save();
+    }
     if (j.chapter === 3 && j.upgrades.burrow >= 1 && (st.stored ?? 0) >= 3 && j.crew.length && (st.hauls ?? 0) >= 1) {
       j.chapter = 4;
       setTimeout(() => { this.d.hud.banner('Chapter 3 complete', 'Going pro'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); }, 1800);
