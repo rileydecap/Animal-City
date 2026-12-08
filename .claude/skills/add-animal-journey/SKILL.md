@@ -25,3 +25,12 @@ Follow how the mole was added (`src/mole/`, `src/animals/mole.ts`). Plan milesto
 - When the player dies/faints inside an area, start the faint before leaving the area so the respawn reads correctly.
 - Persist per-area story flags in `journey.story` (small numbers), and rebuild world changes (holes, breaches) from them on load.
 - The compass target should point back the way to unfinished goals ("Sewer", "Market") rather than to nothing.
+
+## Upgrades, crew and home base for a journey (learned on mole M3)
+- Keep each animal's grid in its own file (`src/mole/moleTracks.ts` mirrors `src/game/tracks.ts`): `TRACKS`, `owned/next/blocker/canBuy`. Gate tiers by a journey-specific progress number (pelican: trust; mole: reputation = Coins earned + steals). Give old saves credit when you add the number (`st.rep ??= …`).
+- The controller renders its own Upgrades screen into game.ts's Screen (`renderUpgrades(screen, onBuy)`), so game.ts just swaps.
+- One `applyUpgrades()` makes the world match the save (gear on the model, lights, rooms, crew); call it on load and after every purchase, then `d.compile()` so new materials don't hitch later.
+- Rooms dug into a voxel world: carve once and flag it in `story` (`rm1..rm5`) since the carve is saved with the tunnels; place furniture every load by probing the floor (`floorAt`).
+- Crew on play-time shifts (`Math.floor(playtime / SHIFT)` stored in `story.shift`), not wall time: no offline exploits, and pausing pauses wages. Guarantee at least 1 item per shift so the first wait never pays nothing.
+- `renderer.compileAsync` must not overlap: main.ts serialises it (`compiling ??= …`).
+- Fast travel (rail cart): its own `ride` mode with a `body.<animal>-ride` class to hide unused buttons; end it inside the destination (e.g. call `enterSewer`) instead of leaving the player at a wall.
