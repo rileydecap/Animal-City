@@ -3,7 +3,7 @@
 // Design doc "The shared economy": rarity Common / Uncommon / Rare / Treasure.
 
 export type Rarity = 'Common' | 'Uncommon' | 'Rare' | 'Treasure';
-export interface ItemDef { id: string; name: string; kind: 'valuable' | 'material'; rarity: Rarity; price: number; icon: string }
+export interface ItemDef { id: string; name: string; kind: 'valuable' | 'material' | 'food'; rarity: Rarity; price: number; icon: string; /** hunger refilled when eaten */ food?: number }
 
 export const ITEMS: Record<string, ItemDef> = {
   cap: { id: 'cap', name: 'Bottle cap', kind: 'valuable', rarity: 'Common', price: 4, icon: '⚪' },
@@ -15,6 +15,10 @@ export const ITEMS: Record<string, ItemDef> = {
   twigs: { id: 'twigs', name: 'Twigs', kind: 'material', rarity: 'Common', price: 0, icon: '🌿' },
   planks: { id: 'planks', name: 'Planks', kind: 'material', rarity: 'Common', price: 0, icon: '🪵' },
   rope: { id: 'rope', name: 'Rope', kind: 'material', rarity: 'Common', price: 0, icon: '🪢' },
+  wallet: { id: 'wallet', name: 'Lost wallet', kind: 'valuable', rarity: 'Uncommon', price: 40, icon: '👛' },
+  carrot: { id: 'carrot', name: 'Carrot', kind: 'food', rarity: 'Common', price: 3, icon: '🥕', food: 22 },
+  apple: { id: 'apple', name: 'Apple', kind: 'food', rarity: 'Common', price: 3, icon: '🍎', food: 18 },
+  cheese: { id: 'cheese', name: 'Cheese wedge', kind: 'food', rarity: 'Uncommon', price: 8, icon: '🧀', food: 45 },
   glass: { id: 'glass', name: 'Glass', kind: 'material', rarity: 'Uncommon', price: 0, icon: '🔷' },
 };
 

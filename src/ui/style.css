@@ -291,3 +291,5 @@ body:not(.game) .mole-hud, body:has(.screen:not([hidden])) .mole-hud { display: 
 .mole-hud { font-size: 12px; }
 @media (max-height: 700px) { body.mole .hud-compass { width: min(150px, 40vw); } }
 .mole-hud { top: calc(var(--safe-top) + 152px); }
+.mole-hud .noticed b { background: linear-gradient(90deg, #f0c060, #ff5a4a); }
+.mole-hud .bar[hidden] { display: none; }

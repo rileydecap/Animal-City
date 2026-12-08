@@ -555,6 +555,7 @@ export class OldTown {
     const produce: Record<number, BufferGeometry[]> = { 0xc0392b: [], 0xe6a23c: [], 0x6aa84f: [], 0x8e44ad: [] };
     const keys = Object.keys(produce).map(Number);
     const r = this.rnd;
+    const skirts: BufferGeometry[] = [];
     const spots = [[-12, -92, 0x7a2e26, 0xf1e8d2], [-12, -101, 0x4d6a78, 0xece4d4], [-12, -110, 0x55693a, 0xf1e8d2]];
     for (const [x, z, a, b] of spots) {
       crates.push(placed(new BoxGeometry(1.0, 0.08, 3.2), [x, G + 0.9, z]));
@@ -566,12 +567,23 @@ export class OldTown {
         const pk = keys[(((i + Math.floor(z)) % keys.length) + keys.length) % keys.length];
         for (let k = 0; k < 9; k++) produce[pk].push(placed(new SphereGeometry(0.075, 10, 8), [x + 0.1 + (r() - 0.5) * 0.45, G + 1.16 + r() * 0.06, cz + (r() - 0.5) * 0.45]));
       }
+      // a cloth skirt round the customer side and the ends: under the table is a hiding place
+      skirts.push(placed(clothPanel(3.24, 0.84), [x + 0.52, G + 0.48, z], [0, Math.PI / 2, 0]));
+      for (const sd of [-1, 1]) skirts.push(placed(clothPanel(1.0, 0.84), [x + 0.02, G + 0.48, z + sd * 1.62], [0, sd > 0 ? 0 : Math.PI, 0]));
       const aw = awning(3.4, 1.6, `#${a.toString(16).padStart(6, '0')}`, `#${b.toString(16).padStart(6, '0')}`);
       aw.rotation.set(-Math.PI / 2 + 0.35, Math.PI / 2, 0, 'YXZ');
       aw.position.set(x - 0.1, G + 2.3, z);
       this.root.add(aw);
     }
     this.root.add(new Mesh(merge(crates), wood));
+    // linen with a woven check, hanging in soft folds, darker and damp at the hem
+    const linen = new MeshStandardNodeMaterial({ roughness: 0.95, side: DoubleSide });
+    const cu = positionWorld.z.add(positionWorld.x).mul(14), cv = positionWorld.y.mul(14);
+    const check = smoothstep(0.42, 0.5, fract(cu).sub(0.5).abs()).add(smoothstep(0.42, 0.5, fract(cv).sub(0.5).abs())).mul(0.5);
+    linen.colorNode = mix(color(0xd9cfb8), color(0x7c8a6a), check.mul(0.55)).mul(mx_noise_float(positionWorld.mul(40)).mul(0.08).add(0.95)).mul(smoothstep(G, G + 0.25, positionWorld.y).mul(0.25).add(0.75));
+    const sk = new Mesh(merge(skirts), linen);
+    sk.castShadow = sk.receiveShadow = true;
+    this.root.add(sk);
     for (const k of keys) {
       const m = new MeshStandardNodeMaterial({ color: k, roughness: 0.4 });
       this.root.add(new Mesh(merge(produce[k]), m));
@@ -823,6 +835,18 @@ function clockFaceTexture() {
 }
 
 /** A striped canvas awning with a slight sag and a scalloped valance. */
+/** A hanging cloth in soft vertical folds, more swing toward the hem. */
+function clothPanel(w: number, h: number) {
+  const g = new PlaneGeometry(w, h, Math.round(w * 24), 6);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), k = 0.5 - y / h; // 0 at the top, 1 at the hem
+    p.setZ(i, Math.sin(x * 23) * 0.012 * (0.4 + k) + Math.sin(x * 7.3) * 0.008 * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function awning(w: number, depth: number, a: string, b: string) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
   const k = c.getContext('2d')!;
