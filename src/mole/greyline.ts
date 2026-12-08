@@ -37,7 +37,7 @@ export class Greyline {
   readonly lightRoot = new Group();
   private stakes: Group[] = [];
   private vault = new Group();
-  private lamp = new PointLight(0xffe2b0, 0, 3.5, 1.8);
+  private lamp = new PointLight(0xffe2b0, 0, 5, 1.4);
   readonly plans: Mesh;
   private mats: any[] = [];
 
@@ -48,12 +48,12 @@ export class Greyline {
     const tag = this.m(new MeshStandardNodeMaterial({ color: 0xf1eee6, roughness: 0.7 }));
     for (const [x, z] of STAKES) {
       const g = new Group();
-      const rod = new Mesh(new CylinderGeometry(0.018, 0.018, 2.75, 10), steel); rod.position.y = 1.375; g.add(rod);
-      const tip = new Mesh(new ConeGeometry(0.018, 0.07, 10), steel); tip.rotation.x = Math.PI; tip.position.y = -0.035; g.add(tip);
+      const rod = new Mesh(new CylinderGeometry(0.032, 0.032, 2.75, 12), steel); rod.position.y = 1.375; g.add(rod);
+      const tip = new Mesh(new ConeGeometry(0.032, 0.09, 12), steel); tip.rotation.x = Math.PI; tip.position.y = -0.035; g.add(tip);
       const cap = new Mesh(new CylinderGeometry(0.03, 0.03, 0.06, 12), orange); cap.position.y = 2.78; g.add(cap);
       const flag = new Mesh(new PlaneGeometry(0.12, 0.05), tag); flag.position.set(0.07, 2.7, 0); g.add(flag);
       // a painted band where the rod passes the dig line, so it reads underground too
-      const band = new Mesh(new CylinderGeometry(0.0195, 0.0195, 0.12, 10), orange); band.position.y = 0.6; g.add(band);
+      const band = new Mesh(new CylinderGeometry(0.034, 0.034, 0.18, 12), orange); band.position.y = 1.35; g.add(band);
       g.position.set(x, STAKE_Y0, z);
       this.root.add(g); this.stakes.push(g);
     }
@@ -109,7 +109,7 @@ export class Greyline {
       soil.flush(true);
     }
     this.vault.visible = true;
-    this.lamp.intensity = 3;
+    this.lamp.intensity = 4.5;
   }
   plansTaken() { this.plans.visible = false; }
 
