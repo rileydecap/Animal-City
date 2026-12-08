@@ -108,7 +108,9 @@ export class Market {
   take(l: Loot) {
     this.root.remove(l.mesh);
     this.loot.splice(this.loot.indexOf(l), 1);
-    if (!this.loot.some((x) => x.stall === l.stall)) { this.respawn[l.stall] = 1; this.emptied(l.stall); }
+    // any grab starts the stall's restock clock (saved), so Quit/Continue can't refill a half-looted stall
+    this.emptied(l.stall);
+    if (!this.loot.some((x) => x.stall === l.stall)) this.respawn[l.stall] = 1;
   }
 
   // ------------------------------------------------------------------ traders

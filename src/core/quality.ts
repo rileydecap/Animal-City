@@ -37,7 +37,7 @@ export const PRESETS: Record<PresetName, Preset> = {
   },
   medium: {
     name: 'medium', maxDpr: 1.5, shadowMapSize: 2048, shadowCascades: 2, shadowFar: 90,
-    featherShells: 12, waterReflection: 0.25, waterSegments: 160,
+    featherShells: 12, waterReflection: 0, waterSegments: 160, // no planar reflector on phones: it re-renders the scene and both shadow cascades
     bloom: true, ao: false, ssr: false, dof: false, motionBlur: false, filmGrain: true,
     antialias: 'smaa', rainDrops: 3500, maxLampLights: 2,
   },

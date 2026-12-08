@@ -5,7 +5,35 @@ import {
   Group, Mesh, BoxGeometry, CylinderGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, Vector3, TorusGeometry, ConeGeometry, PointLight, PlaneGeometry, DoubleSide, Shape, ShapeGeometry, Vector2, CatmullRomCurve3, TubeGeometry,
 } from 'three/webgpu';
 import { texture, vec3, mix, step, fract, uv, positionLocal, sin, time } from 'three/tsl';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makePBR, Tex } from '../render/materials';
+
+/**
+ * Bake a built piece's static meshes into one mesh per material (QA: the crew nests
+ * alone were 222 shadow-casting draws). Lights and anything non-mesh are kept as is.
+ */
+function mergeByMaterial(g: Group): Group {
+  g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert();
+  const by = new Map<any, any[]>();
+  const meshes: Mesh[] = [];
+  g.traverse((o: any) => { if (o.isMesh && !o.isInstancedMesh && !Array.isArray(o.material)) meshes.push(o); });
+  for (const m of meshes) {
+    const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k);
+    if (!geo.attributes.uv) continue;
+    geo.applyMatrix4(m.matrixWorld.clone().premultiply(inv));
+    (by.get(m.material) ?? by.set(m.material, []).get(m.material)!).push({ geo, m });
+  }
+  for (const [mat, list] of by) {
+    if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map((x: any) => x.geo), false);
+    if (!merged) continue;
+    for (const { m } of list) m.removeFromParent();
+    g.add(new Mesh(merged, mat));
+  }
+  return g;
+}
 import { DECK_Y, QUAY_Z, type Harbor, type Solid } from './harbor';
 
 export class Village {
@@ -186,7 +214,7 @@ export class Village {
     };
     for (const id of Object.keys(make)) {
       if ((b[id] ?? 0) >= 1 && !this.built[id]) {
-        const g = make[id]();
+        const g = mergeByMaterial(make[id]());
         g.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
         this.root.add(g);
         this.built[id] = g;

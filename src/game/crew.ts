@@ -75,7 +75,7 @@ export const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
 /** Crew trouble: someone needs help at a place. Resolved by perching there. */
 export interface Trouble { crew: string; place: string; text: string; until: number }
 export const TROUBLES: Array<{ place: string; text: (n: string) => string; fix: string }> = [
-  { place: 'boat 2', text: (n) => `${n} is tangled in fishing line on the blue boat!`, fix: 'You peck the line loose.' },
+  { place: 'boat 2', text: (n) => `${n} is tangled in fishing line on the red boat!`, fix: 'You peck the line loose.' },
   { place: 'clock tower', text: (n) => `${n} is stuck in the clock tower bell. It's nearly the hour!`, fix: 'You wriggle them free. BONG.' },
   { place: 'main pier end', text: (n) => `${n} dropped a passenger's hat in the water at the main pier.`, fix: 'You fish the hat out. Soggy but saved.' },
   { place: 'north roof', text: (n) => `${n} is being bossed around by gulls on the north roof.`, fix: 'You puff up your pouch. The gulls leave.' },

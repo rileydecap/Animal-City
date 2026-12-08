@@ -3,12 +3,12 @@
 // trousers, a canvas apron, a cable-knit jumper and a push broom. Built from
 // lathed limbs so the silhouette reads at ground level, where the mole sees
 // mostly boots and trouser legs. Origin between the feet, facing +z, ~1.76 m.
-import { Group, Mesh, LatheGeometry, SphereGeometry, CylinderGeometry, BoxGeometry, CapsuleGeometry, PlaneGeometry, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector2, DoubleSide, BufferGeometry } from 'three/webgpu';
+import { MathUtils, Group, Mesh, LatheGeometry, SphereGeometry, CylinderGeometry, BoxGeometry, CapsuleGeometry, PlaneGeometry, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector2, DoubleSide, BufferGeometry } from 'three/webgpu';
 import { positionLocal, mx_noise_float, mix, color, vec3, float, sin, fract, smoothstep, uv, abs } from 'three/tsl';
 
 const lathe = (pts: Array<[number, number]>, seg = 18) => new LatheGeometry(pts.map(([r, y]) => new Vector2(r, y)), seg);
 
-export interface HumanLook { trousers: number; jumper: number; apron: number; hair: number; skin: number }
+export interface HumanLook { trousers: number; jumper: number; apron: number; hair: number; skin: number; /** no apron, no broom, no cap: for the dog's family */ home?: boolean; hairLong?: boolean }
 
 export class Human {
   readonly root = new Group();
@@ -24,8 +24,12 @@ export class Human {
   walk = 0;
   /** 0..1: broom raised and swiping at the ground ahead. */
   swing = 0;
+  /** 0..1: sitting on a chair or sofa (hips at seat height ~0.45 m). */
+  sit = 0;
+  private home = false;
 
   constructor(look: HumanLook) {
+    this.home = !!look.home;
     // corduroy: fine vertical wales and wear at the knees
     const cord = new MeshStandardNodeMaterial({ roughness: 0.92 });
     const wale = sin(positionLocal.x.mul(900).add(positionLocal.z.mul(900))).mul(0.5).add(0.5);
@@ -71,9 +75,11 @@ export class Human {
     tor.scale.set(1.08, 1, 0.7); this.torso.add(tor);
     const hem = new Mesh(new CylinderGeometry(0.158, 0.16, 0.05, 22), knit); hem.scale.set(1.08, 1, 0.72); hem.position.y = 0.0; this.torso.add(hem);
     // apron: bib and skirt, tied at the waist
-    const skirt = new Mesh(curvedPanel(0.34, 0.5, 0.17), canvas); skirt.position.set(0, -0.48, 0.125); this.torso.add(skirt);
-    const bib = new Mesh(curvedPanel(0.24, 0.3, 0.2), canvas); bib.position.set(0, 0.1, 0.135); this.torso.add(bib);
-    const pocket = new Mesh(new BoxGeometry(0.2, 0.12, 0.006), canvas); pocket.position.set(0, -0.12, 0.165); this.torso.add(pocket);
+    if (!look.home) {
+      const skirt = new Mesh(curvedPanel(0.34, 0.5, 0.17), canvas); skirt.position.set(0, -0.48, 0.125); this.torso.add(skirt);
+      const bib = new Mesh(curvedPanel(0.24, 0.3, 0.2), canvas); bib.position.set(0, 0.1, 0.135); this.torso.add(bib);
+      const pocket = new Mesh(new BoxGeometry(0.2, 0.12, 0.006), canvas); pocket.position.set(0, -0.12, 0.165); this.torso.add(pocket);
+    }
     // arms
     for (const sd of [-1, 1]) {
       const upper = new Group(); upper.position.set(sd * 0.2, 0.47, 0); this.torso.add(upper);
@@ -99,8 +105,13 @@ export class Human {
     // a tweed flat cap
     const tweed = new MeshStandardNodeMaterial({ roughness: 0.95 });
     tweed.colorNode = mix(color(0x4a4238), color(0x6a5e4e), sin(positionLocal.x.mul(500).add(positionLocal.z.mul(500))).mul(0.5).add(0.5).mul(mx_noise_float(positionLocal.mul(300)).mul(0.5).add(0.5)));
-    const crown = new Mesh(new SphereGeometry(0.112, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.42), tweed); crown.scale.set(0.95, 0.75, 1.12); crown.position.set(0, 0.19, 0.006); crown.rotation.x = 0.12; this.head.add(crown);
-    const brim = new Mesh(new CylinderGeometry(0.085, 0.09, 0.008, 18, 1, false, -Math.PI / 2, Math.PI), tweed); brim.scale.set(1, 1, 0.75); brim.position.set(0, 0.19, 0.05); brim.rotation.x = 0.2; this.head.add(brim);
+    if (!look.home) {
+      const crown = new Mesh(new SphereGeometry(0.112, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.42), tweed); crown.scale.set(0.95, 0.75, 1.12); crown.position.set(0, 0.19, 0.006); crown.rotation.x = 0.12; this.head.add(crown);
+      const brim = new Mesh(new CylinderGeometry(0.085, 0.09, 0.008, 18, 1, false, -Math.PI / 2, Math.PI), tweed); brim.scale.set(1, 1, 0.75); brim.position.set(0, 0.19, 0.05); brim.rotation.x = 0.2; this.head.add(brim);
+    }
+    if (look.hairLong) {
+      const back = new Mesh(new CapsuleGeometry(0.085, 0.14, 6, 14), hair); back.scale.set(1.1, 1, 0.6); back.position.set(0, 0.07, -0.05); this.head.add(back);
+    }
     const hairCap = new Mesh(new SphereGeometry(0.106, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hair); hairCap.scale.set(0.9, 1.1, 1.05); hairCap.position.set(0, 0.155, -0.008); this.head.add(hairCap);
     // push broom: ash handle, painted block, stiff bristles
     const wood = new MeshStandardNodeMaterial({ roughness: 0.6 });
@@ -115,7 +126,7 @@ export class Human {
     this.grip.position.y = -0.31;
     this.grip.rotation.x = 0.6;
     this.grip.add(this.broom);
-    this.arms[1].fore.add(this.grip);
+    if (!look.home) this.arms[1].fore.add(this.grip);
     this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
@@ -136,8 +147,15 @@ export class Human {
     this.arms[0].upper.rotation.x = -Math.sin(t * 5.2) * 0.35 * w;
     this.arms[0].fore.rotation.x = -0.15 - 0.2 * w;
     const s = this.swing;
-    this.arms[1].upper.rotation.x = -0.55 - s * 0.6 + Math.sin(t * 14) * 0.25 * s;
-    this.arms[1].fore.rotation.x = -0.6 + s * 0.3;
+    this.arms[1].upper.rotation.x = this.home ? Math.sin(t * 5.2) * 0.35 * w : -0.55 - s * 0.6 + Math.sin(t * 14) * 0.25 * s;
+    this.arms[1].fore.rotation.x = this.home ? -0.15 - 0.2 * w : -0.6 + s * 0.3;
+    // sitting: thighs forward, shins down, hips at seat height, hands in the lap
+    const c = this.sit;
+    if (c > 0) {
+      this.hips.position.y = MathUtils.lerp(this.hips.position.y, 0.5, c);
+      for (const l of this.legs) { l.thigh.rotation.x = MathUtils.lerp(l.thigh.rotation.x, -1.45, c); l.shin.rotation.x = MathUtils.lerp(l.shin.rotation.x, 1.45, c); }
+      for (const a of this.arms) { a.upper.rotation.x = MathUtils.lerp(a.upper.rotation.x, -0.45, c); a.fore.rotation.x = MathUtils.lerp(a.fore.rotation.x, -0.9, c); }
+    }
     // short idle sweeps; in a swipe the wrist slaps the head down side to side
     this.grip.rotation.x = 0.6 + Math.sin(t * 3.1) * 0.06 * (1 - s) + s * Math.sin(t * 14) * 0.25;
     this.grip.rotation.z = Math.sin(t * 7) * 0.25 * s;

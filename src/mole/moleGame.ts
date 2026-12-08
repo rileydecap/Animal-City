@@ -412,8 +412,8 @@ export class MoleGame {
     if (p.y > G - 0.6) return stallUnder(p, 0.1) >= 0 ? POP : 'Too close to the street above. Pop up under the market stalls instead';
     if (p.y < G - 7) return 'Solid bedrock. Too deep to dig';
     if (p.x < -105 || p.x > 105 || p.z < -255 || p.z > -70) return 'The ground is too hard past here';
-    if (this.j.upgrades.claws < 2) for (const h of this.houses) if (p.x > h.min.x + 0.3 && p.x < h.max.x - 0.3 && p.z > h.min.z + 0.3 && p.z < h.max.z - 0.3 && p.y > G - 2.6) return 'A stone foundation. You need stronger claws';
-    if (this.j.upgrades.claws < 1) for (const t of this.trees) if (Math.hypot(p.x - t.x, p.z - t.z) < 1.0 && p.y > G - 1.6) return 'Thick tree roots. You need sharper claws';
+    if (this.j.upgrades.claws < 2) for (const h of this.houses) if (p.x > h.min.x + 0.3 && p.x < h.max.x - 0.3 && p.z > h.min.z + 0.3 && p.z < h.max.z - 0.3 && p.y > G - 2.6) return 'A stone foundation. Dig under or around it (Diamond-edge claws cut through)';
+    if (this.j.upgrades.claws < 1) for (const t of this.trees) if (Math.hypot(p.x - t.x, p.z - t.z) < 1.0 && p.y > G - 1.6) return 'Thick tree roots. Go around them (Steel-tipped claws cut through)';
     if (Math.abs(p.x - CELLAR.x) < 1.05 && Math.abs(p.z - CELLAR.z) < 1.5 && p.y > CELLAR.y + 0.7) return 'The cellar floor above';
     return null;
   }
@@ -455,20 +455,24 @@ export class MoleGame {
     let digging = 0, walking = 0;
     if (inp.flap && j.stamina > 0) {
       const head = this.pos.clone().addScaledVector(fwd, 0.24);
-      const open = this.soil.open(head, 0.04);
+      // probe just past the carve front (carves reach 0.31 m ahead): solid there means fresh ground,
+      // so every centimetre pushed forward is real digging that costs stamina and counts
+      const open = this.soil.open(this.pos.clone().addScaledVector(fwd, 0.34), 0.02);
       if (open) {
         const step = Math.min(0.08, 1.2 * dt);
         this.pos.addScaledVector(fwd, step);
         walking = 1;
       } else {
         const why = this.blocked(head);
-        if (why === POP || why === SEWER_HIT) { /* the action button offers the way through */ }
+        if (why === POP || why === SEWER_HIT) {
+          if (why === SEWER_HIT && this.toastCD <= 0) { this.d.hud.toast(this.j.story.sewer ? 'The sewer wall: press the action button to climb in' : 'Old brickwork, with water rushing behind it. Press the action button to break in'); this.toastCD = 4; }
+        }
         else if (why) {
           if (this.toastCD <= 0) { this.d.hud.toast(why); this.toastCD = 2.5; this.d.audio.play('bump'); }
         } else {
           const k = this.hardness(head) * (1 + this.j.upgrades.claws * 0.35) * (this.j.upgrades.drill >= 2 ? 1.5 : 1);
           const step = Math.min(0.06, 0.75 * k * dt);
-          const c = this.pos.clone().addScaledVector(fwd, 0.2);
+          const c = this.pos.clone().addScaledVector(fwd, 0.1);
           const a = this.lastCarve && this.lastCarve.distanceTo(c) < 0.3 ? this.lastCarve : c;
           this.soil.carveCapsule(a, c, R, 0.14);
           // headroom over the back (an egg-shaped run) so the camera can look down along the mole
@@ -786,6 +790,10 @@ export class MoleGame {
     // grab anything the snout touches
     for (const l of [...this.market.loot]) {
       if (l.stall !== u.stall || l.pos.distanceTo(this.pos) > 0.3) continue;
+      if (l.id !== 'coins' && ITEMS[l.id]?.kind === 'valuable' && this.carrying() + Object.entries(u.trip).reduce((a, [k, n]) => a + (ITEMS[k]?.kind === 'valuable' ? n : 0), 0) >= 6 + j.upgrades.pack * 4) {
+        if (this.toastCD <= 0) { this.d.hud.toast('Your pockets are full'); this.toastCD = 2.5; }
+        continue;
+      }
       this.market.take(l);
       if (l.id === 'coins') { u.coins += l.coins!; u.tins++; this.d.hud.setCoins(j.coins + u.coins, 0); this.d.hud.toast(`Grabbed ${l.coins} Coins from the cash tin. Get them home!`); this.d.audio.play('coin'); }
       else {
@@ -1045,6 +1053,7 @@ export class MoleGame {
       add(j.items, d.id, -1); this.earn(price);
       this.d.audio.play('coin');
       this.d.hud.setCoins(j.coins, 0, true);
+      this.d.save();
       this.menu!.q('.body').innerHTML = render();
     });
     this.checkChapter();
@@ -1129,6 +1138,7 @@ export class MoleGame {
     };
     this.showMenu('molecrew', j.upgrades.burrow >= 4 ? 'The map room' : 'Crew board', render(), (b) => {
       const [kind, id, site] = b.dataset.x!.split(':');
+      if (kind === 'fire' && b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again'; return; }
       const d = j.crew.find((x) => x.id === id);
       if (!d) return;
       if (kind === 'site') { d.site = site; this.d.audio.play('ui'); }
@@ -1167,6 +1177,7 @@ export class MoleGame {
     this.d.audio.play('levelup');
     this.d.hud.toast(`${c.name} signs on and heads off to dig under the square`);
     this.checkChapter();
+    this.d.save();
   }
 
   // ------------------------------------------------------------------ rail cart
@@ -1472,7 +1483,7 @@ export class MoleGame {
     }
     if (j.chapter === 2 && st.popped && (st.stolen ?? 0) >= 3 && st.sewer && st.mkt && st.duke) {
       j.chapter = 3;
-      this.later(2600, () => { this.d.hud.banner('Chapter 2 complete', 'Making a name'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); });
+      this.later(2600, () => { this.d.hud.banner('Chapter 2 complete', 'Under the streets'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); });
       this.d.save();
     }
     if (j.chapter === 1 && (st.dug ?? 0) >= 8 && (st.worms ?? 0) >= 5 && st.sold) {
@@ -1513,6 +1524,7 @@ export class MoleGame {
       this.d.audio.play('coin');
       this.d.hud.setCoins(j.coins, 0, true);
       this.checkChapter();
+      this.d.save();
       render();
     };
     render();
@@ -1533,6 +1545,9 @@ export class MoleGame {
   // ------------------------------------------------------------------ fainting
   private startFaint() {
     this.fainting = 0.001;
+    // the penalty lands now, so a reload mid-faint can't dodge it: keep half of each stack, rounded up
+    const j = this.j;
+    for (const k of Object.keys(j.items)) if (ITEMS[k]?.kind === 'valuable') j.items[k] = Math.ceil(j.items[k] / 2);
     this.d.hud.banner('You fainted from hunger', 'You wake up in your nest');
     this.d.audio.play('drop');
   }
@@ -1541,8 +1556,6 @@ export class MoleGame {
     this.d.camera.position.y -= dt * 0.05;
     if (this.fainting > 2.5) {
       const j = this.j;
-      // drop half of what you carried, rounded down
-      for (const k of Object.keys(j.items)) if (ITEMS[k]?.kind === 'valuable') j.items[k] = Math.floor(j.items[k] / 2);
       j.hunger = 50; j.stamina = 100;
       this.pos.copy(HOME).add(new Vector3(0, 0, 0.6));
       this.yaw = Math.PI; this.pitch = 0;

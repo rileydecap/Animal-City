@@ -239,8 +239,11 @@ export class Soil {
     this.chunks.clear();
     this.dirty.clear();
     for (const row of data ?? []) {
+      // one bad row (hand-edited or truncated save) must not lose the rest of the tunnels
+      try {
       const [k, enc] = row.split(':');
       const [cx, cy, cz] = k.split(',').map(Number);
+      if (![cx, cy, cz].every(Number.isFinite) || !enc) continue;
       const ch = this.chunk(cx, cy, cz, true)!;
       const rle = enc.startsWith('r'), s = atob(rle ? enc.slice(1) : enc);
       const put = (i: number, c: number) => { const q = c / 255 - 0.5; ch.f[i] = q >= 0.499 ? SOLID : q; };
@@ -254,6 +257,7 @@ export class Soil {
         }
       }
       this.dirty.add(ch);
+      } catch (e) { console.warn('skipped a bad tunnel row', e); }
     }
     this.flush(true);
   }

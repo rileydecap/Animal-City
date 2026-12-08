@@ -26,7 +26,7 @@ export class Screen {
 const FUNNY = ['Captain Gulp', 'Beaky McBeakface', 'Sir Scoops', 'Big Mouth Barry', 'Pouchy', 'Admiral Anchovy', 'Gus', 'Marge', 'Wingston', 'Pelly', 'Flapjack', 'Lady Gullet', 'Professor Pouch', 'Skipper'];
 export const randomName = () => FUNNY[Math.floor(Math.random() * FUNNY.length)];
 
-export interface TitleHooks { canContinue: boolean; continueLabel: string; onContinue(): void; onNew(): void; onSettings(): void }
+export interface TitleHooks { canContinue: boolean; continueLabel: string; onContinue(): void; onNew(): void; onSettings(): void; /** more than one journey saved: show Load */ canLoad?: boolean; onLoad?(): void }
 
 export function titleScreen(h: TitleHooks) {
   const s = new Screen('title', `
@@ -35,6 +35,7 @@ export function titleScreen(h: TitleHooks) {
       <p class="tag">The humans think they run this city.</p>
       <div class="menu">
         ${h.canContinue ? `<button type="button" class="primary" data-a="continue">Continue<small>${esc(h.continueLabel)}</small></button>` : ''}
+        ${h.canLoad ? '<button type="button" data-a="load">Load a journey</button>' : ''}
         <button type="button" class="${h.canContinue ? '' : 'primary'}" data-a="new">New Journey</button>
         <button type="button" data-a="settings">Settings</button>
       </div>
@@ -42,7 +43,7 @@ export function titleScreen(h: TitleHooks) {
     </div>`);
   s.root.addEventListener('click', (e) => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.a;
-    if (a === 'continue') h.onContinue(); else if (a === 'new') h.onNew(); else if (a === 'settings') h.onSettings();
+    if (a === 'continue') h.onContinue(); else if (a === 'load') h.onLoad?.(); else if (a === 'new') h.onNew(); else if (a === 'settings') h.onSettings();
   });
   return s;
 }

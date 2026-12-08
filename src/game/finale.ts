@@ -38,7 +38,7 @@ const SHOOS = 4;
 const SAB_SPOTS = ['old pier', 'fish market', 'boat 1', 'boat 2', 'fountain', 'cafe roof', 'bakery roof', 'roof 7', 'roof 21', 'piling 2'];
 const STAKES = ['roof 7', 'fountain', 'north roof', 'boat 2', 'fish market'];
 const DROP = new Vector3(-28, 0, 52);
-const NICE: Record<string, string> = { 'old pier': 'your old pier', 'fish market': 'the fish market', 'boat 1': 'the red boat', 'boat 2': 'the blue boat', fountain: 'the fountain', 'cafe roof': 'the café roof', 'bakery roof': 'the bakery roof', 'roof 7': 'a harbour roof', 'roof 21': 'a harbour roof', 'piling 2': 'a piling by the pier' };
+const NICE: Record<string, string> = { 'old pier': 'your old pier', 'fish market': 'the fish market', 'boat 1': 'the blue boat', 'boat 2': 'the red boat', fountain: 'the fountain', 'cafe roof': 'the café roof', 'bakery roof': 'the bakery roof', 'roof 7': 'a harbour roof', 'roof 21': 'a harbour roof', 'piling 2': 'a piling by the pier' };
 const free = (o: any) => o?.traverse?.((m: any) => { if (m.isMesh) { m.geometry?.dispose(); for (const x of Array.isArray(m.material) ? m.material : [m.material]) { x?.colorNode?.value?.dispose?.(); x?.dispose?.(); } } }); // deep water past the moored boats
 
 const line = (who: string, ask: string[], pick: string[], thanks: string[]) => ({
@@ -214,7 +214,7 @@ export class Finale {
     const near = (p: Vector3, r: number) => Math.hypot(f.pos.x - p.x, f.pos.z - p.z) < r && Math.abs(f.pos.y - p.y) < 2.6;
     const j = this.j;
     if (j.chapter === 4 && this.c4 === 1 && perched) {
-      const s = this.sabs.find((x) => !x.leave && near(x.pos, 6));
+      const s = this.sabs.find((x) => !x.leave && x.g.root.position.distanceTo(x.pos) < 0.5 && near(x.g.root.position, 6));
       if (s) { if (action) this.shoo(s); return 'Shoo the gull'; }
     }
     if (j.chapter === 4 && this.c4 === 2 && perched && this.gMode === 'perched' && near(this.gPos, 6.5)) {
@@ -405,6 +405,7 @@ export class Finale {
     this.chaseS = 0; this.chaseHeld = 0; this.chaseLost = 0;
     this.chasing = true;
     this.gMode = 'fleeing';
+    this.lock = 0; // the showdown's "Listening..." lock must not block snacks during the race
     this.ui.toast('Stay close behind him for 25 seconds');
     this.ui.sound('cheer');
   }
@@ -453,7 +454,7 @@ export class Finale {
       const behind = (f.pos.x - p.x) * (q.x - p.x) + (f.pos.z - p.z) * (q.z - p.z) < 0;
       if (f.mode !== 'perched' && dist < 16 && behind) { this.chaseHeld += dt; this.chaseLost = 0; }
       else this.chaseLost += dt;
-      this.ui.goal(dist < 16 && !behind ? 'Too far ahead! Get behind him' : dist < 16 ? `On his tail! ${Math.ceil(Math.max(0, 25 - this.chaseHeld))}s to go` : `Catch up with Gristle! (${Math.round(dist)} m)`);
+      this.ui.goal(f.mode === 'perched' ? 'Take off! Chase Gristle!' : dist < 16 && !behind ? 'Too far ahead! Get behind him' : dist < 16 ? `On his tail! ${Math.ceil(Math.max(0, 25 - this.chaseHeld))}s to go` : `Catch up with Gristle! (${Math.round(dist)} m)`);
       if (this.chaseHeld >= 25) {
         this.ui.say('ENOUGH! You win! The harbour is yours! We\'re going to... the landfill. It\'s nice there.', this.gPos, GRISTLE);
         this.gFrom.copy(this.gPos); this.gTo.copy(this.gPos).add(new Vector3(-120, 40, 160)); this.gMode = 'arriving'; this.gT = 0;

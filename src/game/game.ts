@@ -121,7 +121,10 @@ export class Game {
     for (const ev of ['pointerdown', 'touchend', 'click']) addEventListener(ev, () => this.audio.unlock(), { capture: true });
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     addEventListener('keydown', () => this.audio.unlock(), { capture: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') { this.pause(); this.save(); } });
+    // save whenever the app goes to the background, in any state but the title (menus included)
+    const away = () => { if (this.state === 'title') return; if (this.state === 'play') this.pause(); void this.save(); };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
+    addEventListener('pagehide', away);
   }
 
   shake = 0;
@@ -174,10 +177,16 @@ export class Game {
       onContinue: () => { this.audio.play('ui'); if (lm) this.startMole(last!.city); else this.startJourney(last!.city); },
       onNew: () => { this.audio.play('ui'); this.swap('choose'); },
       onSettings: () => { this.settingsBack = () => this.swap('title'); this.openSettings(); },
+      canLoad: this.saves.root.cities.reduce((n, c) => n + (c.journeys.pelican ? 1 : 0) + (c.journeys.mole ? 1 : 0), 0) > 1,
+      onLoad: () => { this.audio.play('ui'); this.openLoad(); },
     });
     this.screens.choose ??= chooseScreen((a) => { this.audio.play('ui'); this.swap(a === 'mole' ? 'molename' : 'name'); }, () => this.swap('title'));
     this.screens.molename ??= moleNameScreen((name) => { this.audio.play('ui'); this.newMoleJourney(name); }, () => this.swap('choose'));
     const full = this.saves.root.cities.length >= 3 && this.saves.root.cities.every((c) => c.journeys.pelican);
+    const fullMole = this.saves.root.cities.length >= 3 && this.saves.root.cities.every((c) => c.journeys.mole);
+    const mnote = this.screens.molename.root.querySelector('.fullnote');
+    if (fullMole && !mnote) this.screens.molename.q('.actions').insertAdjacentHTML('beforebegin', '<p class="fine fullnote">All 3 Cities have a mole. Starting replaces the oldest one.</p>');
+    if (!fullMole) mnote?.remove();
     this.screens.name ??= nameScreen((c) => this.newJourney(c.name, c.variant, c.accessory), () => this.swap('choose'), (c) => this.d.pelican.setLook(c.variant, c.accessory));
     this.screens.pause ??= pauseScreen({
       onResume: () => this.resume(),
@@ -292,6 +301,29 @@ export class Game {
     this.input.setVisible(true);
     this.refreshHud(true);
     this.saves.autosave(city, 'pelican');
+    void this.d.compile();
+  }
+
+  /** Every saved journey, City by City: pick one to play. */
+  private openLoad() {
+    this.screens.load ??= listScreen('load', 'Load a journey', () => this.swap('title'));
+    const s = this.screens.load;
+    const cs = this.saves.root.cities;
+    s.q('.body').innerHTML = cs.map((c, i) => {
+      const rows: string[] = [];
+      const p = c.journeys.pelican, m = c.journeys.mole;
+      if (p) rows.push(`<div class="up"><div><b>🪶 ${esc(p.name)}</b><span>Pelican · chapter ${Math.min(p.chapter, 5)}${p.chapter > 5 ? ' (free play)' : ''} · ${p.coins} Coins</span></div><button type="button" class="nocoin" data-c="${i}" data-a="pelican">Play</button></div>`);
+      if (m) rows.push(`<div class="up"><div><b>🐾 ${esc(m.name)}</b><span>Mole · chapter ${Math.min(m.chapter, 5)}${m.chapter > 5 ? ' (free play)' : ''} · ${m.coins} Coins</span></div><button type="button" class="nocoin" data-c="${i}" data-a="mole">Play</button></div>`);
+      return rows.length ? `<h3>City ${i + 1}</h3>${rows.join('')}` : '';
+    }).join('') || '<p class="fine">No journeys saved yet.</p>';
+    s.root.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest('button[data-c]') as HTMLButtonElement | null;
+      if (!b) return;
+      this.audio.play('ui');
+      const city = Number(b.dataset.c);
+      if (b.dataset.a === 'mole') this.startMole(city); else this.startJourney(city);
+    };
+    this.swap('load');
   }
 
   // ------------------------------------------------------------------ the mole
@@ -380,10 +412,11 @@ export class Game {
   }
 
   async save() {
-    if (this.mole) { this.mole.snapshot(); await this.saves.autosave(this.city, 'mole'); return; }
-    if (!this.j) return;
-    this.j.hour = this.d.getHour();
-    await this.saves.autosave(this.city, 'pelican');
+    let ok = true;
+    if (this.mole) { this.mole.snapshot(); ok = await this.saves.autosave(this.city, 'mole'); }
+    else if (this.j) { this.j.hour = this.d.getHour(); ok = await this.saves.autosave(this.city, 'pelican'); }
+    else return;
+    if (!ok) this.hud.toast("Couldn't save: storage is full or blocked");
   }
 
   // ------------------------------------------------------------------ upgrades / journal / settings / market
@@ -563,10 +596,13 @@ export class Game {
         j.crew.push(c);
         this.hud.toast(`${c.name} joins Pelican Air!`);
         this.audio.play('levelup');
+        void this.save();
       }
       const r = el.closest('button[data-route]') as HTMLButtonElement | null;
       if (r) { const [id, rt] = r.dataset.route!.split(':'); const c = j.crew.find((x) => x.id === id); if (c && (!rt || routeOk(c, rt, j.upgrades.crewT ?? 0))) c.route = rt; this.audio.play('ui'); }
       const f = el.closest('button[data-fire]') as HTMLButtonElement | null;
+      // letting a pilot go takes two taps
+      if (f && f.dataset.armed !== '1') { f.dataset.armed = '1'; f.textContent = 'Tap again to let go'; return; }
       if (f) { j.crew = j.crew.filter((x) => x.id !== f.dataset.fire); if (this.trouble?.crew === f.dataset.fire) this.trouble = null; }
       if (h || r || f) { this.crewFly?.sync(j.crew); this.refreshHud(); this.save(); render(); }
     };
@@ -698,7 +734,13 @@ export class Game {
       }
       if (b.dataset.a === 'import') {
         const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
-        inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; try { await this.saves.importJSON(await f.text()); this.hud.toast('Save imported'); this.swap(null); this.showTitle(); } catch { this.hud.toast('That file is not an Animal City save'); } };
+        inp.onchange = async () => {
+          const f = inp.files?.[0]; if (!f) return;
+          let text = '';
+          try { text = await f.text(); const d = JSON.parse(text); if (d?.version !== 1 || !Array.isArray(d.cities)) throw 0; } catch { this.hud.toast('That file is not an Animal City save'); return; }
+          if (!confirm('Replace every City on this device with this save? (The current one is kept as a backup.)')) return;
+          try { await this.saves.importJSON(text); this.hud.toast('Save imported'); this.swap(null); this.showTitle(); } catch { this.hud.toast('That file is not an Animal City save'); }
+        };
         inp.click();
       }
     };
@@ -776,6 +818,7 @@ export class Game {
     this.audio.play('coin');
     this.refreshHud();
     this.hud.toast(`+ ${ITEMS[id].name}`);
+    void this.save();
   }
   /** "3 rope, 2 glass" style summary of materials (or valuables). */
   private invLine(materials: boolean) {
@@ -814,6 +857,7 @@ export class Game {
       if (id === order) { j.story.order = ((j.story.order ?? 0) + 1) % ORDERS.length; this.hud.toast('Special order filled. Biscuit purrs.'); }
       this.audio.play('coin');
       this.refreshHud();
+      void this.save();
       render();
     };
     render();
@@ -844,6 +888,7 @@ export class Game {
       this.village.setBuilds(j.builds);
       this.audio.play('levelup');
       this.hud.banner(b.name, 'Built at the village');
+      void this.save();
       render();
     };
     render();

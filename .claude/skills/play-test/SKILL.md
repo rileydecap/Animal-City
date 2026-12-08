@@ -26,3 +26,8 @@ Use after any gameplay or visual change, before the reviewer pass.
 - `ERR_CONNECTION_REFUSED`: the preview server died; start it again.
 - Teleporting leaves the camera lagging for ~1 s; wait before the shot.
 - Errors from the page are printed at the end; read them.
+
+## Save and load tests
+- Saves live in IndexedDB (`src/game/save.ts`), not localStorage. `tools/play.mjs` starts a fresh browser each run, so a save never survives between runs.
+- To test save then reload, drive one browser with `chromium.launchPersistentContext(dir)` and reload the page inside the same run, or seed the save in-page through `__ac.game.saves` before opening the title's "Load a journey" list.
+- The title's "Load a journey" lists every City's journeys with Play buttons; check it after any change to the save shape.
