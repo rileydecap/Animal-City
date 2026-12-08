@@ -13,6 +13,7 @@ export interface HumanLook { trousers: number; jumper: number; apron: number; ha
 export class Human {
   readonly root = new Group();
   readonly broom = new Group();
+  private grip = new Group();
   private hips = new Group();
   private legs: Array<{ thigh: Group; shin: Group; foot: Group }> = [];
   private arms: Array<{ upper: Group; fore: Group }> = [];
@@ -89,6 +90,17 @@ export class Human {
     const skull = new Mesh(new SphereGeometry(0.1, 20, 16), skin); skull.scale.set(0.88, 1.12, 1); skull.position.y = 0.14; this.head.add(skull);
     const jaw = new Mesh(new SphereGeometry(0.07, 14, 10), skin); jaw.scale.set(1, 0.8, 1); jaw.position.set(0, 0.07, 0.03); this.head.add(jaw);
     const nose = new Mesh(new SphereGeometry(0.018, 8, 6), skin); nose.scale.set(0.8, 1.2, 1.2); nose.position.set(0, 0.13, 0.1); this.head.add(nose);
+    const dark = new MeshStandardNodeMaterial({ color: 0x1a1210, roughness: 0.3 });
+    for (const sd of [-1, 1]) {
+      const eye = new Mesh(new SphereGeometry(0.011, 8, 6), dark); eye.position.set(sd * 0.033, 0.16, 0.086); this.head.add(eye);
+      const brow = new Mesh(new BoxGeometry(0.03, 0.006, 0.008), hair); brow.position.set(sd * 0.034, 0.18, 0.092); brow.rotation.z = sd * -0.12; this.head.add(brow);
+      const ear = new Mesh(new SphereGeometry(0.022, 8, 6), skin); ear.scale.set(0.45, 1, 0.8); ear.position.set(sd * 0.088, 0.14, 0.0); this.head.add(ear);
+    }
+    // a tweed flat cap
+    const tweed = new MeshStandardNodeMaterial({ roughness: 0.95 });
+    tweed.colorNode = mix(color(0x4a4238), color(0x6a5e4e), sin(positionLocal.x.mul(500).add(positionLocal.z.mul(500))).mul(0.5).add(0.5).mul(mx_noise_float(positionLocal.mul(300)).mul(0.5).add(0.5)));
+    const crown = new Mesh(new SphereGeometry(0.112, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.42), tweed); crown.scale.set(0.95, 0.75, 1.12); crown.position.set(0, 0.19, 0.006); crown.rotation.x = 0.12; this.head.add(crown);
+    const brim = new Mesh(new CylinderGeometry(0.085, 0.09, 0.008, 18, 1, false, -Math.PI / 2, Math.PI), tweed); brim.scale.set(1, 1, 0.75); brim.position.set(0, 0.19, 0.05); brim.rotation.x = 0.2; this.head.add(brim);
     const hairCap = new Mesh(new SphereGeometry(0.106, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hair); hairCap.scale.set(0.9, 1.1, 1.05); hairCap.position.set(0, 0.155, -0.008); this.head.add(hairCap);
     // push broom: ash handle, painted block, stiff bristles
     const wood = new MeshStandardNodeMaterial({ roughness: 0.6 });
@@ -98,9 +110,12 @@ export class Human {
     const straw = new MeshStandardNodeMaterial({ roughness: 0.9 });
     straw.colorNode = mix(color(0x2a2622), color(0x4a443c), fract(positionLocal.x.mul(260)).mul(0.6).add(mx_noise_float(positionLocal.mul(90)).mul(0.4)));
     const bristles = new Mesh(new BoxGeometry(0.4, 0.07, 0.05), straw); bristles.position.y = -0.055; this.broom.add(bristles);
-    this.broom.rotation.x = 0.55;
-    this.broom.position.set(0.26, 0.06, 0.34);
-    this.root.add(this.broom);
+    // held in the right hand: the handle runs through the fist, the head ~0.95 m further down
+    this.broom.position.y = -0.95;
+    this.grip.position.y = -0.31;
+    this.grip.rotation.x = 0.6;
+    this.grip.add(this.broom);
+    this.arms[1].fore.add(this.grip);
     this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
@@ -123,10 +138,9 @@ export class Human {
     const s = this.swing;
     this.arms[1].upper.rotation.x = -0.55 - s * 0.6 + Math.sin(t * 14) * 0.25 * s;
     this.arms[1].fore.rotation.x = -0.6 + s * 0.3;
-    // the broom sweeps in short pushes; in a swipe it lifts and slaps down at the target
-    this.broom.rotation.x = 0.55 + s * (0.35 + Math.sin(t * 14) * 0.35);
-    this.broom.position.z = 0.34 + Math.sin(t * 3.1) * 0.05 * (1 - s) + s * (0.25 + Math.sin(t * 14) * 0.12);
-    this.broom.rotation.y = Math.sin(t * 7) * 0.2 * s;
+    // short idle sweeps; in a swipe the wrist slaps the head down side to side
+    this.grip.rotation.x = 0.6 + Math.sin(t * 3.1) * 0.06 * (1 - s) + s * Math.sin(t * 14) * 0.25;
+    this.grip.rotation.z = Math.sin(t * 7) * 0.25 * s;
   }
 
   dispose() {

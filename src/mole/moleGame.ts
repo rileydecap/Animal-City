@@ -1,7 +1,7 @@
 // The mole's journey (Phase 3, M1): dig through the ground under Old Town,
 // sense worms and lost things through the dirt, eat to keep going, and sell
 // finds to Biscuit through the pawn shop's cellar hatch.
-import { Scene, PerspectiveCamera, Vector3, MathUtils, PointLight, Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, AdditiveBlending, Color, TubeGeometry, CatmullRomCurve3, InstancedMesh, Matrix4, Quaternion, Euler, DoubleSide } from 'three/webgpu';
+import { Scene, PerspectiveCamera, Vector3, MathUtils, PointLight, Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, AdditiveBlending, Color, TubeGeometry, TorusGeometry, CatmullRomCurve3, InstancedMesh, Matrix4, Quaternion, Euler, DoubleSide } from 'three/webgpu';
 import { uv, vec2, vec4, mrt, vec3, smoothstep, uniform, float, sin, time, positionWorld, floor, fract, mix, mx_noise_float } from 'three/tsl';
 import { Soil, vnoise } from './soil';
 import { Mole } from '../animals/mole';
@@ -65,7 +65,7 @@ export interface MoleDeps {
 }
 
 interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Mesh }
-interface Up { stall: number; hole: Vector3; under: Vector3; underYaw: number; trip: Record<string, number>; coins: number; t: number }
+interface Up { stall: number; hole: Vector3; under: Vector3; underYaw: number; trip: Record<string, number>; coins: number; tins: number; t: number; hidden: boolean }
 const POP = 'pop';
 const TOP = 2.5; // the square's paving
 
@@ -91,13 +91,17 @@ export class MoleGame {
   private fainting = 0;
   private sell: Screen | null = null;
   private lastCarve: Vector3 | null = null;
-  readonly market = new Market();
+  readonly market: Market;
   /** Set while the mole is above ground at a market stall. */
   private up: Up | null = null;
   private popStall = -1;
   private stallGlows: Sprite[] = [];
   private hills = new Group();
   private hillMat: MeshStandardNodeMaterial | null = null;
+  /** A soft pulsing ring round the way home while above ground. */
+  private hole = new Mesh(new TorusGeometry(0.2, 0.012, 6, 32).rotateX(Math.PI / 2), new MeshStandardNodeMaterial({ color: 0x000000, emissive: 0xffc070, emissiveIntensity: 1.6, transparent: true, opacity: 0.4, depthWrite: false }));
+  private noticedLabel!: HTMLElement;
+  private warm = 0;
   private senseOn = false;
   private senseT = 0;
   private diveWas = false;
@@ -109,8 +113,13 @@ export class MoleGame {
   menuOpen = false;
 
   constructor(private d: MoleDeps, readonly j: MoleJourney) {
+    // emptied stalls restock 90 s of play later, remembered in the save
+    this.market = new Market((i) => (j.story[`mk${i}`] ?? 0) <= j.playtime, (i) => { j.story[`mk${i}`] = j.playtime + 90; });
     d.scene.add(this.soil.root, this.mole.root, this.light, this.senseLight, this.props, this.market.root, this.hills);
-    this.market.root.visible = false;
+    // render the market (and its shaders) once while loading, then hide it: no hitch on the first pop-up
+    this.market.root.visible = true;
+    this.hole.visible = true; d.scene.add(this.hole);
+    this.warm = 3;
     // footsteps over the market: a broad green "vibration" glow under each stall in Sense
     for (const [x, z] of STALLS) { const sp = new Sprite(this.glowMats.stall ??= this.glowMat('stall')); sp.renderOrder = 9; sp.scale.setScalar(2.2); sp.position.set(x, G - 0.9, z); sp.visible = false; d.scene.add(sp); this.stallGlows.push(sp); }
     this.mole.root.scale.setScalar(1.25);
@@ -146,6 +155,7 @@ export class MoleGame {
     this.hud.className = 'mole-hud';
     this.hud.innerHTML = `<div class="bar hunger"><span>Hunger</span><i><b></b></i></div><div class="bar sense"><span>Sense</span><i><b></b></i></div><div class="bar noticed" hidden><span>Noticed</span><i><b></b></i></div>`;
     document.body.appendChild(this.hud);
+    this.noticedLabel = this.hud.querySelector('.noticed span')!;
     this.bars = { hunger: this.hud.querySelector('.hunger b')!, sense: this.hud.querySelector('.sense b')!, noticed: this.hud.querySelector('.noticed b')! };
     document.body.classList.add('mole');
     d.input.setLabels('Dig', 'Sense');
@@ -158,6 +168,7 @@ export class MoleGame {
   dispose() {
     this.d.scene.remove(this.soil.root, this.mole.root, this.light, this.senseLight, this.props, this.market.root, this.hills);
     for (const sp of this.stallGlows) this.d.scene.remove(sp);
+    this.d.scene.remove(this.hole); this.hole.geometry.dispose(); (this.hole.material as any).dispose();
     this.market.dispose();
     this.hills.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
     this.hillMat?.dispose();
@@ -355,6 +366,7 @@ export class MoleGame {
     j.playtime += dt;
     if (this.fainting > 0) { this.updateFaint(dt); return null; }
     this.market.tick(dt);
+    if (this.warm > 0 && --this.warm === 0 && !this.up) { this.market.root.visible = false; this.hole.visible = false; }
     if (this.up) return this.updateUp(dt);
     // steer: the stick turns the snout; pitch is slower and limited so tunnels stay walkable
     this.yaw -= inp.steerX * 1.9 * dt;
@@ -546,7 +558,8 @@ export class MoleGame {
   private popUp(stall: number) {
     const j = this.j;
     const hole = new Vector3(this.pos.x, TOP, this.pos.z);
-    this.up = { stall, hole, under: this.pos.clone(), underYaw: this.yaw, trip: {}, coins: 0, t: 0 };
+    this.up = { stall, hole, under: this.pos.clone(), underYaw: this.yaw, trip: {}, coins: 0, tins: 0, t: 0, hidden: true };
+    this.d.input.setLabels('Walk', 'Sense');
     // a fresh molehill: crumbly topsoil pushed up between the setts
     if (!this.hills.children.some((h) => h.position.distanceTo(hole) < 0.3)) {
       const g = new SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -564,9 +577,19 @@ export class MoleGame {
       hill.scale.set(0.17, 0.075, 0.17); hill.position.copy(hole).add(new Vector3(0, -0.02, 0));
       hill.receiveShadow = hill.castShadow = true;
       this.hills.add(hill);
+      // clods thrown out round the rim, and a dark crumb ring on the paving
+      for (let i = 0; i < 14; i++) {
+        const cg = new SphereGeometry(1, 7, 5); const cp = cg.attributes.position;
+        for (let k = 0; k < cp.count; k++) { const f = 0.75 + Math.random() * 0.5; cp.setXYZ(k, cp.getX(k) * f, cp.getY(k) * f * 0.7, cp.getZ(k) * f); }
+        cg.computeVertexNormals();
+        const c = new Mesh(cg, this.hillMat); const a = Math.random() * 6.3, r = 0.17 + Math.random() * 0.14, sz = 0.012 + Math.random() * 0.02;
+        c.scale.setScalar(sz); c.position.copy(hole).add(new Vector3(Math.cos(a) * r, sz * 0.4, Math.sin(a) * r)); c.castShadow = true;
+        this.hills.add(c);
+      }
     }
     this.d.setSurface(true);
     this.market.root.visible = true;
+    this.hole.visible = true;
     this.soil.root.visible = false;
     for (const g of this.glows) { g.sprite.visible = false; if (g.mesh) g.mesh.visible = false; }
     for (const sp of this.stallGlows) sp.visible = false;
@@ -575,7 +598,8 @@ export class MoleGame {
     this.yaw = -Math.PI / 2; // face the trader's side
     this.senseOn = false; this.d.input.setPressed('dive', false);
     this.bars.noticed.parentElement!.parentElement!.hidden = false;
-    this.d.camera.position.copy(hole).add(new Vector3(0.7, 0.3, 0));
+    this.noticedLabel.textContent = 'Hidden';
+    this.d.camera.position.copy(hole).add(new Vector3(Math.min(0.4, STALLS[stall][0] + 0.42 - hole.x), 0.4, 0));
     j.story.popped = 1;
     this.d.hud.toast('You pop up under the stall. Stay under the cloth and watch the boots');
     this.d.audio.play('drop');
@@ -584,14 +608,23 @@ export class MoleGame {
 
   private goDown(lost: boolean) {
     const u = this.up!, j = this.j;
-    if (lost) {
-      for (const [k, n] of Object.entries(u.trip)) add(j.items, k, -n);
-      if (Object.keys(u.trip).length) this.d.hud.toast('You dropped what you grabbed');
+    // what you grabbed is only yours once you're back down the hole
+    const pieces = Object.values(u.trip).reduce((a, n) => a + n, 0) + u.tins;
+    if (lost) { if (pieces) this.d.hud.toast('You dropped everything you grabbed'); }
+    else if (pieces) {
+      for (const [k, n] of Object.entries(u.trip)) add(j.items, k, n);
+      j.coins += u.coins;
+      j.story.stolen = (j.story.stolen ?? 0) + pieces;
+      this.d.hud.toast(`Got away with it: ${[...Object.entries(u.trip).map(([k, n]) => `${ITEMS[k].icon}×${n}`), u.coins ? `${u.coins} Coins` : ''].filter(Boolean).join('  ')}`);
+      this.d.audio.play('coin');
     }
+    this.d.hud.setCoins(j.coins, 0, true);
+    this.d.input.setLabels('Dig', 'Sense');
     this.up = null;
     this.market.calm();
     this.d.setSurface(false);
     this.market.root.visible = false;
+    this.hole.visible = false;
     this.soil.root.visible = true;
     this.light.intensity = 3.2;
     this.bars.noticed.parentElement!.parentElement!.hidden = true;
@@ -611,8 +644,8 @@ export class MoleGame {
     const fwd = new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     let moving = 0;
     if (inp.flap && u.t > 0.6) {
-      const n = this.pos.clone().addScaledVector(fwd, 0.55 * dt);
-      n.x = MathUtils.clamp(n.x, sx + ZONE.x0 + 12, sx + ZONE.x1 + 12);
+      const n = this.pos.clone().addScaledVector(fwd, 0.75 * dt);
+      n.x = MathUtils.clamp(n.x, sx + ZONE.x0, sx + ZONE.x1);
       n.z = MathUtils.clamp(n.z, sz - ZONE.dz, sz + ZONE.dz);
       this.market.pushOut(n);
       moving = n.distanceTo(this.pos) > 1e-4 ? 1 : 0;
@@ -623,12 +656,11 @@ export class MoleGame {
     if (j.hunger <= 0) { this.goDown(true); this.startFaint(); return null; }
     // grab anything the snout touches
     for (const l of [...this.market.loot]) {
-      if (l.stall !== u.stall || l.pos.distanceTo(this.pos) > 0.2) continue;
+      if (l.stall !== u.stall || l.pos.distanceTo(this.pos) > 0.3) continue;
       this.market.take(l);
-      j.story.stolen = (j.story.stolen ?? 0) + 1;
-      if (l.id === 'coins') { j.coins += l.coins!; u.coins += l.coins!; this.d.hud.setCoins(j.coins, 0); this.d.hud.toast(`Grabbed ${l.coins} Coins from the cash tin`); this.d.audio.play('coin'); }
+      if (l.id === 'coins') { u.coins += l.coins!; u.tins++; this.d.hud.setCoins(j.coins + u.coins, 0); this.d.hud.toast(`Grabbed ${l.coins} Coins from the cash tin. Get them home!`); this.d.audio.play('coin'); }
       else {
-        add(j.items, l.id, 1); u.trip[l.id] = (u.trip[l.id] ?? 0) + 1;
+        u.trip[l.id] = (u.trip[l.id] ?? 0) + 1;
         const it = ITEMS[l.id];
         this.d.hud.toast(`Grabbed: ${it.icon} ${it.name}`); this.d.audio.play('pickup');
       }
@@ -636,6 +668,10 @@ export class MoleGame {
     }
     const res = this.market.update(dt, this.pos, moving > 0);
     this.bars.noticed.style.width = `${Math.round(res.noticed * 100)}%`;
+    const hidden = stallUnder(this.pos, 0.05) === u.stall;
+    if (hidden !== u.hidden) { u.hidden = hidden; this.noticedLabel.textContent = hidden ? 'Hidden' : 'Noticed'; }
+    this.bars.noticed.parentElement!.parentElement!.classList.toggle('hot', res.noticed > 0.6);
+    if (res.hm) this.d.hud.say('Hm?', res.hm, 'Market trader');
     if (res.shout) { this.d.hud.say(res.shout.text, res.shout.at, 'Market trader'); this.d.audio.play('scared'); }
     if (res.hit) {
       this.d.hud.toast('THWACK! The broom sends you tumbling back down your hole');
@@ -650,21 +686,25 @@ export class MoleGame {
     this.mole.update(dt);
     this.mole.root.position.copy(this.pos).add(new Vector3(0, -0.22 * (1 - rise), 0));
     this.mole.root.rotation.set(0, this.yaw, 0);
-    this.mole.root.visible = true;
     // a low camera, just behind and above: the world as a mole sees it
     const cam = this.d.camera;
     // pull in closer if a trader is standing where the camera would be
-    let back = 0.7;
-    for (let k = 0; k < 5 && this.market.nearTrader(this.pos.clone().addScaledVector(fwd, -back)) < 0.35; k++) back -= 0.12;
-    const want = this.pos.clone().addScaledVector(fwd, -back).add(new Vector3(0, 0.3, 0));
+    let back = 1.0;
+    for (let k = 0; k < 6 && this.market.nearTrader(this.pos.clone().addScaledVector(fwd, -back)) < 0.35; k++) back -= 0.13;
+    const want = this.pos.clone().addScaledVector(fwd, -back).add(new Vector3(0, 0.42, 0));
+    // never outside the cloth while under the table, never through the table top
+    if (u.hidden) { want.x = Math.min(want.x, sx + 0.4); want.z = MathUtils.clamp(want.z, sz - 1.5, sz + 1.5); want.y = Math.min(want.y, TOP + 0.72); }
+    want.x = Math.max(want.x, sx + ZONE.x0 - 0.4);
     cam.position.lerp(want, 1 - Math.exp(-dt * 6));
-    cam.lookAt(this.pos.clone().addScaledVector(fwd, 0.5).add(new Vector3(0, 0.12, 0)));
+    if (u.hidden) { cam.position.x = Math.min(cam.position.x, sx + 0.42); cam.position.y = Math.min(cam.position.y, TOP + 0.74); }
+    cam.lookAt(this.pos.clone().addScaledVector(fwd, 0.6).add(new Vector3(0, 0.06, 0)));
+    this.mole.root.visible = cam.position.distanceTo(this.pos) > 0.35;
     if (Math.abs(cam.fov - 54) > 0.1) { cam.fov = 54; cam.updateProjectionMatrix(); }
     this.updateHud(0);
     this.d.hud.update(dt, cam, { stamina: j.stamina, staminaMax: 100, heading: this.yaw, target: null, birdPos: this.pos });
-    this.saveT += dt;
-    if (this.saveT > 30) { this.saveT = 0; this.d.save(); }
-    if (this.pos.distanceTo(u.hole) < 0.3 && u.t > 0.8) { if (inp.action) { this.goDown(false); return null; } return 'Dive back down'; }
+    this.hole.position.copy(u.hole);
+    (this.hole.material as any).opacity = 0.35 + Math.sin(u.t * 5) * 0.15;
+    if (this.pos.distanceTo(u.hole) < 0.5 && u.t > 0.8) { if (inp.action) { this.goDown(false); return null; } return 'Dive back down'; }
     return null;
   }
 

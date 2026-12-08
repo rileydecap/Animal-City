@@ -4,8 +4,8 @@
 // trader (seen mostly as boots and trousers) who faces the customers, turns
 // to restock from the crates behind, and fills a Noticed meter when they see
 // the mole moving. A full meter means the broom.
-import { Group, Mesh, Vector3, SphereGeometry, ConeGeometry, CylinderGeometry, BoxGeometry, ExtrudeGeometry, Shape, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, MathUtils } from 'three/webgpu';
-import { positionLocal, mx_noise_float, mix, color, smoothstep, float } from 'three/tsl';
+import { CircleGeometry, MeshBasicNodeMaterial, Group, Mesh, Vector3, SphereGeometry, ConeGeometry, CylinderGeometry, BoxGeometry, ExtrudeGeometry, Shape, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, MathUtils } from 'three/webgpu';
+import { positionLocal, mx_noise_float, mix, color, smoothstep, float, uniform, vec3, uv } from 'three/tsl';
 import { Human, type HumanLook } from '../animals/human';
 
 export const G = 2.4;
@@ -13,7 +13,7 @@ const TOP = G + 0.1;                       // the square's paving
 /** Stall centres (x, z). Tables are 1.0 m deep (x) and 3.2 m long (z); traders stand on the -x side. */
 export const STALLS: Array<[number, number]> = [[-12, -92], [-12, -101], [-12, -110]];
 /** Where the mole may roam once up: under the table and the trader's side. */
-export const ZONE = { x0: -13.9, x1: -11.55, dz: 1.55 };
+export const ZONE = { x0: -1.9, x1: 0.45, dz: 1.55 }; // relative to the stall centre
 const LOOKS: HumanLook[] = [
   { trousers: 0x5a4632, jumper: 0x6b2f2a, apron: 0x3f5a3a, hair: 0x3a2a1e, skin: 0xc99a7a },
   { trousers: 0x2f3a4a, jumper: 0xb8a88a, apron: 0x2e3e52, hair: 0x8a8a86, skin: 0xe0b89a },
@@ -22,7 +22,7 @@ const LOOKS: HumanLook[] = [
 const SHOUTS = ['Oi! Get out of my carrots!', 'A MOLE! Under the cheese!', 'Shoo! Go on, shoo!', 'Not again, you little digger!'];
 
 export interface Loot { id: string; pos: Vector3; mesh: Mesh; stall: number; coins?: number }
-interface Trader { h: Human; stall: number; z: number; goal: number; face: number; wait: number; noticed: number; state: 'work' | 'chase' | 'back'; shout: number }
+interface Trader { hm?: boolean; hidT?: number; cone?: Mesh; h: Human; stall: number; z: number; goal: number; face: number; wait: number; noticed: number; state: 'work' | 'chase' | 'back'; shout: number }
 
 /** Which stall's under-table area a point is in, or -1. */
 export function stallUnder(p: Vector3, margin = 0): number {
@@ -37,15 +37,23 @@ export class Market {
   private mats: Record<string, any> = {};
   private geos: Record<string, any> = {};
 
-  constructor() {
+  constructor(private ready: (stall: number) => boolean = () => true, private emptied: (stall: number) => void = () => {}) {
     STALLS.forEach(([x, z], i) => {
       const h = new Human(LOOKS[i]);
       h.root.position.set(x - 1.0, TOP - 0.1 + 0.1, z);
       this.root.add(h.root);
-      this.traders.push({ h, stall: i, z, goal: z, face: Math.PI / 2, wait: 2 + i, noticed: 0, state: 'work', shout: 0 });
+      // what they can see: a faint red fan on the ground, brighter as they notice
+      const coneMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+      const uN = uniform(0);
+      coneMat.colorNode = vec3(1, 0.25, 0.15);
+      coneMat.opacityNode = uN.mul(0.35).add(0.07).mul(smoothstep(1.0, 0.25, uv().sub(0.5).length().mul(2)));
+      const cone = new Mesh(new CircleGeometry(3.2, 28, -Math.PI / 2 - 1.05, 2.1).rotateX(-Math.PI / 2), coneMat);
+      cone.position.y = 0.012; cone.renderOrder = 2; (cone as any).uN = uN;
+      h.root.add(cone);
+      this.traders.push({ h, stall: i, z, goal: z, face: Math.PI / 2, wait: 2 + i, noticed: 0, state: 'work', shout: 0, cone });
     });
     this.buildLootKit();
-    for (let i = 0; i < STALLS.length; i++) this.stock(i);
+    for (let i = 0; i < STALLS.length; i++) if (this.ready(i)) this.stock(i); else this.respawn[i] = 1;
   }
 
   // ------------------------------------------------------------------ loot
@@ -95,19 +103,19 @@ export class Market {
   }
 
   /** Restock emptied stalls (runs above and below ground). */
-  tick(dt: number) { for (let i = 0; i < 3; i++) if (this.respawn[i] > 0 && (this.respawn[i] -= dt) <= 0) this.stock(i); }
+  tick(dt: number) { for (let i = 0; i < 3; i++) if (this.respawn[i] > 0 && this.ready(i)) { this.respawn[i] = 0; this.stock(i); } }
 
   take(l: Loot) {
     this.root.remove(l.mesh);
     this.loot.splice(this.loot.indexOf(l), 1);
-    if (!this.loot.some((x) => x.stall === l.stall)) this.respawn[l.stall] = 90;
+    if (!this.loot.some((x) => x.stall === l.stall)) { this.respawn[l.stall] = 1; this.emptied(l.stall); }
   }
 
   // ------------------------------------------------------------------ traders
   /** Advance the traders. mole: where the mole is on the surface (null when underground). Returns the highest Noticed
    *  level (0..1), whether a broom just hit the mole, and a shout line with where it came from. */
-  update(dt: number, mole: Vector3 | null, moving: boolean): { noticed: number; hit: boolean; shout: { text: string; at: Vector3 } | null } {
-    let best = 0, hit = false, shout: { text: string; at: Vector3 } | null = null;
+  update(dt: number, mole: Vector3 | null, moving: boolean): { noticed: number; hit: boolean; shout: { text: string; at: Vector3 } | null; hm: Vector3 | null } {
+    let best = 0, hit = false, shout: { text: string; at: Vector3 } | null = null, hm: Vector3 | null = null;
     for (const t of this.traders) {
       const h = t.h, p = h.root.position, [sx, sz] = STALLS[t.stall];
       let speed = 0, faceWant = t.face;
@@ -131,16 +139,25 @@ export class Market {
           else t.noticed -= dt * 0.25;
         } else t.noticed -= dt * 0.35;
         t.noticed = MathUtils.clamp(t.noticed, 0, 1);
+        if (t.noticed > 0.5 && !t.hm) { t.hm = true; hm = p.clone().add(new Vector3(0, 1.0, 0)); }
+        if (t.noticed < 0.2) t.hm = false;
         if (t.noticed >= 1 && mole) { t.state = 'chase'; t.shout = 0; shout = { text: SHOUTS[Math.floor(Math.random() * SHOUTS.length)], at: p.clone().add(new Vector3(0, 1.0, 0)) }; }
       } else if (t.state === 'chase') {
         t.shout += dt;
         if (!mole || t.shout > 6) { t.state = 'back'; }
         else {
-          const dx = mole.x - p.x, dzz = mole.z - p.z, d = Math.hypot(dx, dzz);
-          faceWant = Math.atan2(dx, dzz);
-          if (d > 0.55) { speed = 1.25; p.x += (dx / d) * 1.25 * dt; p.z += (dzz / d) * 1.25 * dt; }
-          // the broom reaches about 0.6 m ahead
-          if (d < 0.75 && t.shout > 0.6) { hit = true; t.state = 'back'; }
+          const under = stallUnder(mole, 0.02) === t.stall;
+          // under the cloth: they can't get round the table, only jab at the back edge; give up after a while
+          t.hidT = under ? (t.hidT ?? 0) + dt : 0;
+          if (t.hidT > 1.5) t.state = 'back';
+          const gx = under ? Math.min(mole.x, sx - 0.6) : mole.x;
+          const dx = gx - p.x, dzz = mole.z - p.z, d = Math.hypot(dx, dzz);
+          faceWant = Math.atan2(mole.x - p.x, dzz);
+          if (d > 0.5) { speed = 0.95; p.x += (dx / d) * 0.95 * dt; p.z += (dzz / d) * 0.95 * dt; }
+          if (under) p.x = Math.min(p.x, sx - 0.6);
+          // the broom reaches about 0.6 m ahead, and only a little way under the table
+          const reach = Math.hypot(mole.x - p.x, mole.z - p.z);
+          if (reach < 0.75 && t.shout > 0.6 && (!under || mole.x < sx - 0.3)) { hit = true; t.state = 'back'; }
         }
         h.swing = MathUtils.damp(h.swing, 1, 6, dt);
       } else {
@@ -155,9 +172,10 @@ export class Market {
       h.root.rotation.y += dy * Math.min(1, dt * 5);
       h.walk = MathUtils.damp(h.walk, speed > 0 ? Math.min(1, speed) : 0, 6, dt);
       h.update(dt);
+      (t.cone as any).uN.value = t.state === 'chase' ? 1 : t.noticed;
       best = Math.max(best, t.state === 'chase' ? 1 : t.noticed);
     }
-    return { noticed: best, hit, shout };
+    return { noticed: best, hit, shout, hm };
   }
 
   /** Ground distance from p to the nearest trader. */
@@ -175,7 +193,7 @@ export class Market {
   calm() { for (const t of this.traders) if (t.state === 'chase') t.state = 'back'; }
 
   dispose() {
-    for (const t of this.traders) t.h.dispose();
+    for (const t of this.traders) { t.h.dispose(); t.cone?.geometry.dispose(); (t.cone?.material as any)?.dispose(); }
     for (const g of Object.values(this.geos)) g.dispose();
     for (const m of Object.values(this.mats)) m.dispose();
     this.root.clear();

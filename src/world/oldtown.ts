@@ -834,7 +834,6 @@ function clockFaceTexture() {
   return t;
 }
 
-/** A striped canvas awning with a slight sag and a scalloped valance. */
 /** A hanging cloth in soft vertical folds, more swing toward the hem. */
 function clothPanel(w: number, h: number) {
   const g = new PlaneGeometry(w, h, Math.round(w * 24), 6);
@@ -847,6 +846,7 @@ function clothPanel(w: number, h: number) {
   return g;
 }
 
+/** A striped canvas awning with a slight sag and a scalloped valance. */
 function awning(w: number, depth: number, a: string, b: string) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
   const k = c.getContext('2d')!;
