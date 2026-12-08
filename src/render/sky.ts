@@ -139,9 +139,11 @@ export class SkySystem {
     S.sunPosition.value.copy(env.sunDir);
     this.uMoon.value.copy(env.moonDir);
     const overcast = MathUtils.clamp((env.cloudCover - 0.35) / 0.6, 0, 1);
-    S.turbidity.value = 2.5 + env.fog * 8 + overcast * 6;
-    S.rayleigh.value = 1.2 + env.fog * 1.5 - overcast * 0.6;
-    S.mieCoefficient.value = 0.004 + env.fog * 0.01;
+    // Low sun: thicker, warmer air so sunrise and sunset read as golden hour across the whole sky.
+    const low = 1 - MathUtils.smoothstep(env.sunDir.y, 0.02, 0.2);
+    S.turbidity.value = 2.5 + low * 5 + env.fog * 8 + overcast * 6;
+    S.rayleigh.value = 1.2 + low * 1.3 + env.fog * 1.5 - overcast * 0.6;
+    S.mieCoefficient.value = 0.004 + low * 0.005 + env.fog * 0.01;
     S.cloudCoverage.value = env.cloudCover;
     S.cloudDensity.value = 0.35 + overcast * 0.6;
     S.showSunDisc.value = 1 - Math.max(env.fog, overcast) * 0.9;

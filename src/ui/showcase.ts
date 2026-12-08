@@ -10,7 +10,7 @@ interface Hooks {
   backend: string;
 }
 
-const TIMES: Array<[string, number]> = [['Sunrise', 6.7], ['Noon', 12.5], ['Sunset', 19.4], ['Night', 22.5]];
+const TIMES: Array<[string, number]> = [['Sunrise', 6.55], ['Noon', 12.5], ['Sunset', 19.45], ['Night', 22.5]];
 const WEATHERS: Array<[string, Weather]> = [['Clear', 'clear'], ['Fog', 'fog'], ['Rain', 'rain']];
 const QUALITIES: Array<[string, QualitySetting]> = [['Auto', 'auto'], ['Low', 'low'], ['Med', 'medium'], ['High', 'high'], ['Ultra', 'ultra']];
 

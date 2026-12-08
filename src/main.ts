@@ -54,7 +54,7 @@ async function boot() {
   setLoad(0.82, 'Preening the pelican…');
   await tick();
   const pelican = new Pelican(preset);
-  pelican.root.position.copy(harbor.perch).add(new Vector3(0, 0.1, 0));
+  pelican.root.position.copy(harbor.perch).add(new Vector3(0, 0.07, 0));
   pelican.root.rotation.y = 1.05; // three-quarter toward the camera and the morning sun
   scene.add(pelican.root);
 
@@ -70,7 +70,7 @@ async function boot() {
   controls.target.copy(focus);
 
   const shots: Record<string, { pos: Vector3; target: Vector3 }> = {
-    hero: { pos: focus.clone().add(new Vector3(1.55, -0.55, 2.6)), target: focus.clone() },
+    hero: { pos: focus.clone().add(new Vector3(1.55, -0.2, 2.6)), target: focus.clone() },
     harbor: { pos: focus.clone().add(new Vector3(9, 4.5, 12)), target: new Vector3(4, 2.5, -20) },
     pier: { pos: new Vector3(-3.2, 3.4, -8), target: new Vector3(14, 1.5, -2) },
     close: { pos: focus.clone().add(new Vector3(0.75, 0.12, -0.7)), target: focus.clone().add(new Vector3(0, 0.1, 0)) },
@@ -113,7 +113,7 @@ async function boot() {
   };
 
   // Initial look: early morning, clear (sunrise shot from the design doc).
-  env.hour = Number(params.get('hour') ?? 6.7);
+  env.hour = Number(params.get('hour') ?? 6.55);
   env.weather = (params.get('weather') as Weather) || 'clear';
   env.settle();
   useShot(params.get('shot') || 'hero');
@@ -163,7 +163,7 @@ async function boot() {
     // Shallow depth of field on the pelican when close (wildlife lens look).
     const d = camera.position.distanceTo(controls.target);
     pipeline.focusDistance.value = d;
-    pipeline.bokeh.value = preset.dof ? MathUtils.clamp(2.2 - d * 0.25, 0, 1.6) : 0;
+    pipeline.bokeh.value = preset.dof ? MathUtils.clamp(0.9 - d * 0.1, 0, 0.65) : 0;
     // The DoF composite blends in half-res fields by CoC even at bokeh 0, so push the in-focus range out when it's off.
     pipeline.focalLength.value = pipeline.bokeh.value > 0.05 ? 3.5 : 1e5;
 
