@@ -32,7 +32,7 @@ const BOARD_COST = 150;
 
 /** Race checkpoints, harbour to Old Town, then land on the clock tower balcony. */
 const RING_PTS = [
-  new Vector3(-10, 8, 2), new Vector3(-22, 12, -22), new Vector3(-6, 19, -54), new Vector3(0, 12, -80), new Vector3(0, 15, -101),
+  new Vector3(-10, 8, 2), new Vector3(-15, 15, -20), new Vector3(-6, 19, -54), new Vector3(0, 12, -80), new Vector3(0, 15, -101),
 ];
 
 class Ring {
@@ -71,6 +71,9 @@ export class Story {
   private timers: number[] = [];
   private talkLock = 0;
   private nestNote = false;
+  private missWarnAt = 0;
+  private falseStart = false;
+  /** World position the story wants the player near right now (for quieting job hints). */
   private t = 0;
 
   constructor(private scene: Scene, private j: PelicanJourney, private ui: StoryUI, private spots: { pierEnd: Vector3; tower: Vector3; home: Vector3 }) {
@@ -97,13 +100,17 @@ export class Story {
     this.timers.forEach(clearTimeout);
     this.timers = [];
     this.scene.remove(this.gristle.root);
-    for (const r of this.rings) this.scene.remove(r.mesh);
+    const free = (o: any) => o.traverse?.((m: any) => { if (m.isMesh) { m.geometry.dispose(); (Array.isArray(m.material) ? m.material : [m.material]).forEach((x: any) => x.dispose()); } });
+    free(this.gristle.root);
+    for (const r of this.rings) { this.scene.remove(r.mesh); free(r.mesh); }
     this.scene.remove(this.finish.group);
   }
 
   private later(ms: number, fn: () => void) { this.timers.push(window.setTimeout(fn, ms)); }
   private get step() { return this.j.story.c2 ?? 0; }
   private set step(v: number) { this.j.story.c2 = v; }
+  /** Supplied by the game: the clock tower balcony solid, for the finish auto-landing. */
+  towerSolid: (() => any) | null = null;
   get racing() { return this.race === 'countdown' || this.race === 'on'; }
 
   /** Chapter progress lines for the journal and pause screen. */
@@ -201,6 +208,15 @@ export class Story {
     return null;
   }
 
+  /** Job hints and new passengers pause only while the story needs the player's full attention. */
+  wantsQuiet(f: Flight, carrying: boolean) {
+    if (this.racing) return true;
+    if (carrying || this.j.chapter !== 2) return false;
+    if (this.step <= 1) return this.gMode === 'perched' || this.gMode === 'arriving';
+    if (this.step === 2) return this.gMode === 'perched' && f.pos.distanceTo(this.gPos) < 30;
+    return false;
+  }
+
   /** The story's goal line, when it has one that should beat the job hints. */
   goal(carrying: boolean): string | null {
     if (this.racing) return null; // the race writes its own goal
@@ -217,7 +233,7 @@ export class Story {
       return r ? { pos: r.pos, label: `Ring ${this.nextRing + 1}` } : { pos: this.spots.tower, label: 'Clock tower' };
     }
     if (carrying || this.j.chapter !== 2) return null;
-    if (this.step <= 2 && this.gMode === 'perched') return { pos: this.gPos, label: 'Gristle' };
+    if (this.step <= 1 && this.gMode === 'perched') return { pos: this.gPos, label: 'Gristle' };
     if (this.step === 3 && this.j.coins >= BOARD_COST) return { pos: this.spots.home, label: 'Village' };
     return null;
   }
@@ -238,6 +254,7 @@ export class Story {
   // ------------------------------------------------------------------ race
   private startCountdown(f: Flight) {
     this.race = 'countdown';
+    this.falseStart = false;
     this.raceT = 0;
     this.nextRing = 0;
     this.gS = 0;
@@ -250,14 +267,18 @@ export class Story {
     this.ui.goal('Get ready...');
     this.later(1000, () => this.ui.toast('2'));
     this.later(2000, () => this.ui.toast('1'));
-    this.later(3000, () => { if (this.race !== 'countdown') return; this.race = 'on'; this.gMode = 'racing'; this.ui.toast('GO! Hold Flap'); this.ui.sound('cheer'); });
+    this.later(3000, () => { if (this.race !== 'countdown') return; this.race = 'on'; this.gMode = 'racing'; if (this.falseStart) this.gS = 12; this.ui.toast('GO! Hold Flap'); this.ui.sound('cheer'); });
     void f;
   }
 
   private updateRace(dt: number, f: Flight): string | null {
     if (this.race === 'done') return null;
     this.raceT += dt;
-    if (this.race === 'countdown') { this.ui.goal('Race: wait for GO'); return null; }
+    if (this.race === 'countdown') {
+      this.ui.goal('Race: wait for GO');
+      if (f.mode !== 'perched' && !this.falseStart) { this.falseStart = true; this.ui.say('Oi! No cheating! Wait for the squawk.', this.gPos.clone().add(new Vector3(0, 0.4, 0)), GRISTLE); }
+      return null;
+    }
     // rings in order
     const r = this.rings[this.nextRing];
     if (r && f.pos.distanceTo(r.pos) < 4.6) {
@@ -274,23 +295,36 @@ export class Story {
     const gProg = this.gS / total;
     const lead = birdProg - gProg;
     this.ui.goal(this.nextRing < this.rings.length ? `Race · ring ${this.nextRing + 1} of ${this.rings.length} · ${lead > 0 ? 'you lead' : 'Gristle leads'}` : `Race · land on the clock tower · ${lead > 0 ? 'you lead' : 'Gristle leads'}`);
+    // finish: reaching the space in front of the balcony counts, and the bird lands itself
+    const T = this.spots.tower;
+    const inBox = Math.abs(f.pos.x - T.x) < 5 && f.pos.z > T.z - 2 && f.pos.z < T.z + 8 && f.pos.y > T.y - 2.5 && f.pos.y < T.y + 5;
+    if (inBox && this.nextRing >= this.rings.length && f.mode !== 'perched') {
+      const solid = this.towerSolid?.();
+      if (solid) f.perch(T.clone(), Math.PI, solid);
+      this.endRace(true);
+      return null;
+    }
     // player lands on the balcony
     if (f.mode === 'perched' && f.perchedOn?.name === 'clock tower') {
       if (this.nextRing >= this.rings.length) { this.endRace(true); return null; }
-      if (this.t > this.talkLock) { this.ui.toast(`Missed ring ${this.nextRing + 1}! Go back through it`); this.talkLock = this.t + 4; }
+      if (this.t > this.missWarnAt) { this.ui.toast(`Missed ring ${this.nextRing + 1}! Go back through it`); this.missWarnAt = this.t + 4; }
     }
     if (this.gS >= total) this.endRace(false);
     return null;
   }
 
   /** Rough progress 0..1 along the route by the nearest checkpoint passed. */
+  private progCache = { t: -1, v: 0 };
   private progressOf(p: Vector3) {
+    if (this.progCache.t === this.t) return this.progCache.v;
     const c = this.curve!;
     let best = 0, bd = Infinity;
     for (let i = 0; i <= 60; i++) { const q = c.getPointAt(i / 60); const d = q.distanceToSquared(p); if (d < bd) { bd = d; best = i / 60; } }
     // can't be ahead of the rings you haven't flown through
     const cap = (this.nextRing + 1.5) / (this.rings.length + 2);
-    return Math.min(best, this.nextRing >= this.rings.length ? 1 : cap);
+    const v = Math.min(best, this.nextRing >= this.rings.length ? 1 : cap);
+    this.progCache = { t: this.t, v };
+    return v;
   }
 
   private endRace(won: boolean) {
@@ -339,7 +373,7 @@ export class Story {
       const total = this.curve.getLength();
       // rubber band: keep it a contest, slower when you fall far behind
       const lead = this.progressOf(f.pos) - this.gS / total;
-      const v = MathUtils.clamp(7.2 + lead * 14, 5.6, 10.5) * Math.min(1, 0.35 + this.raceT * 0.4);
+      const v = MathUtils.clamp(7.2 + lead * 14, 5.6, 10.5) * Math.min(1, 0.35 + this.raceT * 0.4) * (this.gS / total > 0.85 ? 0.75 : 1);
       this.gS = Math.min(total, this.gS + v * dt);
       const u = this.gS / total;
       const p = this.curve.getPointAt(u), q = this.curve.getPointAt(Math.min(1, u + 0.01));

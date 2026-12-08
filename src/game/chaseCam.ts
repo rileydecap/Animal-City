@@ -44,14 +44,24 @@ export class ChaseCam {
     const want = f.pos.clone().addScaledVector(back, dist * (1 - cu * 0.4)).add(new Vector3(0, height * (1 - cu * 0.5), 0));
     const wh = this.waterHeight(want.x, want.z);
     want.y = Math.max(want.y, wh + 0.6);
-    // don't put the lens inside a wall: pull in along the line to the bird until clear
+    // don't put the lens inside a wall: swing round to a clear side first, then pull in
     const eye = f.pos.clone().add(new Vector3(0, 0.35, 0));
-    const step = want.clone().sub(eye);
-    for (let i = 1; i <= 14; i++) {
-      const p = eye.clone().addScaledVector(step, i / 14);
-      if (this.inside(p)) { want.copy(eye).addScaledVector(step, Math.max(0.12, (i - 1.5) / 14)); want.y += 0.4 * (1 - (i - 1) / 14); this.pos.lerp(want, 0.5); break; }
+    const clear = (w: Vector3) => {
+      const st = w.clone().sub(eye);
+      for (let i = 1; i <= 10; i++) if (this.inside(eye.clone().addScaledVector(st, i / 10))) return (i - 1.5) / 10;
+      return 1;
+    };
+    if (clear(want) < 1) {
+      let best = want.clone(), bestK = clear(want);
+      for (const da of [0.9, -0.9, 1.7, -1.7, Math.PI]) {
+        const b2 = new Vector3(-Math.sin(yaw + da), 0, -Math.cos(yaw + da));
+        const w = f.pos.clone().addScaledVector(b2, dist).add(new Vector3(0, height + 0.3, 0));
+        const k = clear(w);
+        if (k > bestK) { best = w; bestK = k; if (k >= 1) break; }
+      }
+      if (bestK < 1) best.copy(eye).addScaledVector(best.clone().sub(eye), Math.max(0.15, bestK));
+      want.copy(best);
     }
-
     // look a little ahead of the bird so you see where you're going
     const ahead = f.pos.clone().addScaledVector(f.forward, perched ? 1.5 : 1.6 + sp * 0.07).add(new Vector3(0, perched ? 0.35 : 0.2, 0));
     if (cu > 0) ahead.lerp(f.pos.clone().add(new Vector3(0, 0.3, 0)), cu);

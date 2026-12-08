@@ -238,9 +238,11 @@ export class Flight {
       const comingFromAbove = p.y > top - 0.35 && this.vel.y <= 0.5;
       if (comingFromAbove) {
         // touch down on top if slow and shallow enough, else bounce off
-        const canLand = s.land && this.speed < 13 && descent < 4.5 && this.mode !== 'takeoff';
+        // a stalled bird that drops onto a surface just lands (hard), rather than bouncing forever
+        const stalled = this.speed < STALL + 1;
+        const canLand = s.land && this.speed < 13 && (descent < 4.5 || stalled) && this.mode !== 'takeoff';
         if (canLand) {
-          const q = this.speed < 8 && descent < 2 ? 'soft' : descent < 3.2 ? 'ok' : 'hard';
+          const q = this.speed < 8 && descent < 2 ? 'soft' : descent < 3.2 ? 'ok' : stalled && descent < 7 ? 'ok' : 'hard';
           this.lastImpact = descent;
           // flare: a short glide-in with wings cupped and feet forward, then settle
           const to = new Vector3(p.x, top, p.z).addScaledVector(new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), Math.min(0.9, this.speed * 0.06));
@@ -257,7 +259,7 @@ export class Flight {
         p.y = top + 0.26;
         this.pitch = Math.max(this.pitch, 0.25);
         this.speed *= 0.7;
-        this.ev.onBump?.(s, this.speed);
+        if (descent > 2) this.ev.onBump?.(s, this.speed);
         continue;
       }
       // side hit: push out along the shallowest axis and turn away

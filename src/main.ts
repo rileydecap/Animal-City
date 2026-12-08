@@ -48,7 +48,7 @@ async function boot() {
   installFog(scene);
   const harbor = new Harbor(preset);
   scene.add(harbor.root);
-  const oldTown = new OldTown(harbor);
+  const oldTown = new OldTown(harbor, preset);
   scene.add(oldTown.root);
   const water = new Water(preset);
   scene.add(water.mesh);

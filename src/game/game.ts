@@ -182,6 +182,7 @@ export class Game {
       reward: (c, tr) => { const j = this.j!; j.coins += c; j.earnedToday += c; j.trust += tr; this.hud.paid(c, 0, '', tr); this.refreshHud(); this.save(); },
       buildBoard: () => { this.village.setBoard(true); this.refreshHud(); this.save(); },
     }, { pierEnd: H.places['main pier end'], tower: H.places['clock tower'], home: this.village.home });
+    this.story.towerSolid = () => H.solids.find((x) => x.name === 'clock tower');
     this.village.setBoard((this.j.story.c2 ?? 0) >= 4);
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
     this.flight.perch(this.d.harbor.perch, Math.PI, this.d.harbor.solids.find((s) => s.name === 'piling 1') ?? null);
@@ -413,14 +414,16 @@ export class Game {
     this.d.pelican.carry = this.jobs?.current ? 0.45 : this.j && this.j.fish > 0 ? Math.min(0.7, 0.3 + this.j.fish * 0.07) : 0;
     const carrying = !!this.jobs?.current;
     const sGoal = this.story?.goal(carrying) ?? null;
-    if (this.jobs) this.jobs.quiet = !!this.story?.racing || !!sGoal;
+    const quiet = !!this.story?.wantsQuiet(this.flight, carrying);
+    if (this.jobs) this.jobs.quiet = quiet;
     // one-off story moments (talk, race, build) take the action button over passengers
     const sLabel = this.story ? this.story.update(dt, this.flight, inp.state.action, carrying) : null;
     let label = this.jobs ? this.jobs.update(dt, this.flight, inp.state.action && !sLabel) : null;
     const j = this.j!;
     if (sLabel) label = sLabel;
-    if (sGoal) this.hud.goal(sGoal);
-    if (!j.story.oldtown && this.flight.pos.z < -68) { j.story.oldtown = 1; this.hud.banner('Old Town', 'New district'); this.save(); }
+    // the story goal shares the line with passenger hints: always when quiet, else every third 6 s slot
+    if (sGoal && (quiet || !this.jobs?.waiting().length || Math.floor(j.playtime / 6) % 3 === 0)) this.hud.goal(sGoal);
+    if (!j.story.oldtown && !this.story?.racing && this.story?.race !== 'done' && this.flight.pos.z < -68) { j.story.oldtown = 1; this.hud.banner('Old Town', 'New district'); this.save(); }
     // other actions when no passenger action is offered
     const grounded = this.flight.mode === 'perched' || this.flight.mode === 'swimming';
     const atMarket = grounded && this.flight.perchedOn?.name === 'quay' && Math.hypot(this.flight.pos.x - this.marketPos.x, this.flight.pos.z - this.marketPos.z) < 10;

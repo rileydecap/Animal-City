@@ -41,7 +41,9 @@ export class OldTown {
   /** World positions of the café terrace, used for the passenger spot. */
   cafe = new Vector3();
 
-  constructor(private harbor: Harbor) {
+  private light: boolean;
+  constructor(private harbor: Harbor, preset?: { name: string }) {
+    this.light = !preset || preset.name === 'low' || preset.name === 'medium';
     this.ground();
     this.buildHouses();
     this.clockTower();
@@ -89,6 +91,17 @@ export class OldTown {
     m.userData.noShadow = true;
     this.root.add(m);
     this.solid('old town', x0, -4, z0, x1, G, z1);
+    // the rest of the city's land, out to Downtown, so the far blocks don't stand in the sea
+    const far = new MeshStandardNodeMaterial({ roughness: 0.95 });
+    far.colorNode = mix(vec3(0.07, 0.07, 0.07), vec3(0.12, 0.115, 0.11), mx_noise_float(positionWorld.xz.mul(0.02)).mul(0.5).add(0.5));
+    for (const [cx, cz, w, d] of [[0, -800, 1600, 1080], [-450, -163, 680, 206], [450, -163, 680, 206]]) {
+      const fm = new Mesh(new BoxGeometry(w, 6, d), far);
+      fm.position.set(cx, G - 3.02, cz);
+      fm.userData.noShadow = true;
+      fm.receiveShadow = true;
+      this.root.add(fm);
+      this.solid('city', cx - w / 2, -4, cz - d / 2, cx + w / 2, G, cz + d / 2);
+    }
     // the square: big pale granite flags laid inside a kerb
     const flags = makePBR(Tex.stone(), { repeat: [1, 1], tint: 0xd8d0c2, porosity: 0.3, puddles: true });
     const sq = new Mesh(worldUV(new BoxGeometry(44, 0.1, 36), 0.32, new Vector3(SQUARE.x, G + 0.05, SQUARE.z)), flags);
@@ -432,13 +445,13 @@ export class OldTown {
         const R = 1.2 + r() * 0.8;
         const cx = x + Math.cos(a) * d, cy = G + h + 0.9 + r() * 2.0, cz = z + Math.sin(a) * d;
         masses.push(placed(new IcosahedronGeometry(R * 0.78, 2), [cx, cy, cz], [0, 0, 0], [1, 0.8, 1]));
-        const n = Math.round(260 * R * R);
+        const n = Math.round((this.light ? 120 : 240) * R * R);
         for (let k = 0; k < n; k++) {
           const u = r() * 2 - 1, th = r() * Math.PI * 2, rr = Math.cbrt(0.55 + r() * 0.45) * R;
           q.set(Math.sqrt(1 - u * u) * Math.cos(th), u * 0.8, Math.sqrt(1 - u * u) * Math.sin(th));
           const pos = new Vector3(cx + q.x * rr, cy + q.y * rr, cz + q.z * rr);
           const m = new Matrix4().makeRotationFromEuler(new Euler(r() * 6.28, r() * 6.28, r() * 6.28));
-          const sc = 0.26 + r() * 0.12;
+          const sc = (this.light ? 0.34 : 0.26) + r() * 0.12;
           m.scale(new Vector3(sc, sc, sc)).setPosition(pos);
           leaves.push(m);
         }
@@ -450,7 +463,8 @@ export class OldTown {
     const leafGeo = new PlaneGeometry(1, 1);
     const im = new InstancedMesh(leafGeo, leafM, leaves.length);
     leaves.forEach((m, i) => im.setMatrixAt(i, m));
-    im.castShadow = true; im.receiveShadow = true;
+    im.castShadow = !this.light; im.receiveShadow = true;
+    im.userData.noShadow = this.light;
     this.root.add(im);
   }
 
@@ -694,6 +708,7 @@ function clockFaceTexture() {
   for (let i = 0; i < 3000; i++) { k.fillStyle = `rgba(80,60,30,${Math.random() * 0.08})`; k.fillRect(Math.random() * 512, Math.random() * 512, 3, 3); }
   const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
   t.center.set(0.5, 0.5);
+  t.rotation = Math.PI / 2; // the face cylinder's cap UVs put XII at three o'clock
   return t;
 }
 
