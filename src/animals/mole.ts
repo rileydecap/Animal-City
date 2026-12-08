@@ -4,8 +4,8 @@
 // huge pink spade hands turned outward with pale claws, small hind feet and a
 // short stubby tail. Origin between the feet, facing +z. ~0.3 m long (scaled up
 // from life so it reads on a phone).
-import { Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, LatheGeometry, CapsuleGeometry, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector2, Vector3 } from 'three/webgpu';
-import { positionLocal, mx_noise_float, mix, color, vec3, float } from 'three/tsl';
+import { Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, LatheGeometry, CapsuleGeometry, CircleGeometry, BoxGeometry, TorusGeometry, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector2, Vector3 } from 'three/webgpu';
+import { positionLocal, mx_noise_float, mix, color, vec3, float, uniform } from 'three/tsl';
 
 export class Mole {
   readonly root = new Group();
@@ -20,16 +20,24 @@ export class Mole {
   /** 0..1 walking pace */
   walk = 0;
 
-  constructor() {
+  private gear = new Group();
+  private furMat: any;
+  private skinMat: any;
+
+  /** shade 0 = the usual near-black velvet; up to 1 = a browner, greyer mole (crew variety, same shader). */
+  constructor(opts: { shade?: number } = {}) {
     // velvet: dark charcoal with a blue-grey sheen that shifts with the light
     const fur = new MeshPhysicalNodeMaterial({ roughness: 0.75, sheen: 1, sheenRoughness: 0.45 });
     const n = mx_noise_float(positionLocal.mul(220)).mul(0.5).add(0.5);
     const streak = mx_noise_float(positionLocal.mul(vec3(30, 30, 90))).mul(0.5).add(0.5);
-    fur.colorNode = mix(color(0x17181b), color(0x2c2d31), n.mul(0.5).add(streak.mul(0.3)));
+    const shade = uniform(opts.shade ?? 0);
+    fur.colorNode = mix(mix(color(0x17181b), color(0x2c2d31), n.mul(0.5).add(streak.mul(0.3))), mix(color(0x2e261f), color(0x4a3f35), n), shade.mul(0.55));
+    this.furMat = fur;
     fur.sheenColorNode = vec3(0.26, 0.27, 0.32);
     const skin = new MeshStandardNodeMaterial({ roughness: 0.45 });
     skin.colorNode = mix(color(0xd99a95), color(0xc27a76), mx_noise_float(positionLocal.mul(80)).mul(0.5).add(0.5));
     const claw = new MeshStandardNodeMaterial({ color: 0xe8dcc4, roughness: 0.35 });
+    this.skinMat = skin;
 
     // body: a lathe along z, fat in the middle, rounded rump, tapering into the head
     const prof = [[0, 0], [0.04, 0.004], [0.062, 0.025], [0.07, 0.07], [0.068, 0.12], [0.06, 0.17], [0.048, 0.21], [0.034, 0.24], [0.018, 0.262], [0, 0.27]].map(([r, y]) => new Vector2(r, y));
@@ -90,6 +98,55 @@ export class Mole {
     this.tail.position.set(0, 0.07, -0.2); this.tail.rotation.x = -0.5;
     this.root.add(this.tail);
     this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.body.add(this.gear);
+  }
+
+  /**
+   * Visible kit: lamp 1 = a brass miner's helmet with a lit lamp; pack 1 = a canvas
+   * backpack strapped over the shoulders, pack 2 = bigger, with a rolled bedroll on top.
+   */
+  setGear(lamp: number, pack: number) {
+    this.gear.traverse((o: any) => { if (o.isMesh) { o.geometry.dispose(); if (o.material !== this.furMat && o.material !== this.skinMat) o.material.dispose(); } });
+    this.gear.clear();
+    if (lamp > 0) {
+      const brass = new MeshStandardNodeMaterial({ color: 0xb08a3e, roughness: 0.38, metalness: 1 });
+      const helm = new Mesh(new SphereGeometry(0.034, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), brass);
+      helm.position.set(0, 0.088, 0.075); helm.scale.set(1, 0.72, 1.1); helm.rotation.x = 0.15;
+      const brim = new Mesh(new CylinderGeometry(0.04, 0.04, 0.003, 24), brass);
+      brim.position.set(0, 0.088, 0.077); brim.rotation.x = 0.15; brim.scale.z = 1.12;
+      const lampBody = new Mesh(new CylinderGeometry(0.009, 0.011, 0.014, 14), brass);
+      lampBody.rotation.x = Math.PI / 2 + 0.15; lampBody.position.set(0, 0.106, 0.108);
+      const lens = new MeshStandardNodeMaterial({ color: 0x000000, roughness: 0.1 });
+      lens.emissiveNode = vec3(1, 0.86, 0.6).mul(6);
+      const glass = new Mesh(new CircleGeometry(0.0085, 16), lens);
+      glass.position.set(0, 0.105, 0.1155); glass.rotation.x = 0.15;
+      this.gear.add(helm, brim, lampBody, glass);
+    }
+    if (pack > 0) {
+      const canvas = new MeshStandardNodeMaterial({ roughness: 0.95 });
+      canvas.colorNode = mix(color(0x3a3122), color(0x4a3f2a), mx_noise_float(positionLocal.mul(400)).mul(0.5).add(0.5));
+      const leather = new MeshStandardNodeMaterial({ color: 0x3b2516, roughness: 0.6 });
+      const s = pack > 1 ? 0.95 : 0.78;
+      const bag = new Mesh(new CapsuleGeometry(0.03 * s, 0.03 * s, 4, 12), canvas);
+      bag.rotation.x = Math.PI / 2; bag.scale.set(1.25, 1, 0.75);
+      bag.position.set(0, 0.125 + 0.012 * s, -0.035);
+      const flap = new Mesh(new BoxGeometry(0.05 * s, 0.004, 0.04 * s), canvas); flap.position.set(0, 0.125 + 0.035 * s, -0.01); flap.rotation.x = -0.25;
+      const buckle = new Mesh(new BoxGeometry(0.008, 0.003, 0.006), new MeshStandardNodeMaterial({ color: 0xb08a3e, roughness: 0.4, metalness: 1 }));
+      buckle.position.set(0, 0.123 + 0.034 * s, 0.008); buckle.rotation.x = -0.6;
+      this.gear.add(bag, flap, buckle);
+      // shoulder straps: thin leather hoops round the chest
+      for (const z of [0.012]) {
+        const strap = new Mesh(new TorusGeometry(0.0655, 0.0022, 4, 28, Math.PI * 1.1), leather);
+        strap.position.set(0, 0.07, z); strap.rotation.z = -Math.PI * 0.05; strap.scale.x = 1.04;
+        this.gear.add(strap);
+      }
+      if (pack > 1) {
+        const bed = new Mesh(new CylinderGeometry(0.016, 0.016, 0.09, 14), new MeshStandardNodeMaterial({ color: 0x5c2a24, roughness: 0.9 }));
+        bed.rotation.z = Math.PI / 2; bed.position.set(0, 0.17, -0.06);
+        this.gear.add(bed);
+      }
+    }
+    this.gear.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
   update(dt: number) {

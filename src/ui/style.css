@@ -225,6 +225,7 @@ body.game:not(.debug) #ui .pill, body.game:not(.debug) #ui .topline { display: n
 .up i { font-style: normal; color: var(--accent); letter-spacing: 2px; font-size: 12px; }
 .up button { min-width: 76px; min-height: 44px; background: var(--accent); color: #1a0f06; border: 0; }
 .up button::after { content: ' ¢'; font-weight: 500; }
+.up button.nocoin::after { content: none; }
 .up button[data-b]::after, .up button[data-t]::after { content: none; }
 .build .up i { letter-spacing: 0; }
 .up .where { font-size: 12px; color: var(--ink-dim); opacity: 0.8; font-style: italic; line-height: 1.35; }
@@ -299,3 +300,9 @@ body:not(.game) .mole-hud, body:has(.screen:not([hidden])) .mole-hud { display: 
 body.mole-away .tbtn.dive { display: none; }
 .moleduke .body button { display: block; width: 100%; margin-top: 10px; }
 .moleduke .body button:disabled { opacity: 0.45; }
+.molecrew .crewcard > div { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.molecrew .crewcard .sites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.molecrew .crewcard .sites button { flex: 1 1 auto; min-height: 36px; padding: 6px 10px; border-radius: 10px; }
+.molecrew .crewcard .sites button.on { background: var(--accent, #e8a33c); color: #1a1208; }
+.molecrew .crewcard .sites button.link { flex: 0 0 auto; }
+.molemarket h3 { margin: 16px 0 4px; }

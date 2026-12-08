@@ -18,6 +18,7 @@ import { Pelican } from './animals/pelican/model';
 import { buildShowcaseUI } from './ui/showcase';
 import { Game } from './game/game';
 
+let compiling: Promise<void> | null = null;
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const loadFill = document.getElementById('load-fill') as HTMLElement;
 const loadNote = document.getElementById('load-note') as HTMLElement;
@@ -170,7 +171,8 @@ async function boot() {
       },
       setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
       setSurface,
-      compile: async () => { try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn(e); } },
+      // one compile at a time: overlapping compileAsync calls trip over each other's state
+      compile: () => (compiling ??= (async () => { try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn(e); } finally { compiling = null; } })()),
     });
     if (params.has('debug')) document.body.classList.add('debug');
   }

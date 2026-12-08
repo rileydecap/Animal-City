@@ -13,6 +13,9 @@ import { Screen, esc } from '../ui/screens';
 import type { Harbor } from '../world/harbor';
 import { Market, stallUnder, STALLS, ZONE, type Loot } from './market';
 import { Sewer, SEWER, LEDGE, DUKE_X, DOOR_X, sewerDist } from './sewer';
+import { Burrow } from './burrow';
+import { type Digger, SHIFT, SITES, DIG_TRAITS, crewRoom, digCandidate, haul, stars } from './moleCrew';
+import { MOLE_TRACKS, REP_LEVELS, repLevel, moleOwned, moleNext, moleBlocker, moleCanBuy } from './moleTracks';
 
 export interface MoleJourney {
   name: string;
@@ -23,8 +26,12 @@ export interface MoleJourney {
   pos: [number, number, number]; yaw: number;
   chapter: number;
   story: Record<string, number>;
-  upgrades: { claws: number; belly: number; nose: number; pack: number };
+  upgrades: { claws: number; belly: number; nose: number; pack: number; lamp: number; drill: number; burrow: number; crewT: number };
   playtime: number;
+  /** Hired digger moles. */
+  crew: Digger[];
+  /** What the crew brought home, waiting by the nest. */
+  haul: Record<string, number>;
 }
 
 const G = 2.4;                                   // Old Town ground level
@@ -35,7 +42,7 @@ const UP = new Vector3(0, 1, 0);
 const UP_H = new Vector3(0, R * 0.75, 0);                                 // tunnel radius (the mole is scaled up for a phone screen)
 
 export function newMole(name: string): MoleJourney {
-  return { name, coins: 0, hunger: 80, stamina: 100, items: {}, tunnels: [], pos: [HOME.x, HOME.y, HOME.z + 0.6], yaw: Math.PI, chapter: 1, story: {}, upgrades: { claws: 0, belly: 0, nose: 0, pack: 0 }, playtime: 0 };
+  return { name, coins: 0, hunger: 80, stamina: 100, items: {}, tunnels: [], pos: [HOME.x, HOME.y, HOME.z + 0.6], yaw: Math.PI, chapter: 1, story: {}, upgrades: { claws: 0, belly: 0, nose: 0, pack: 0, lamp: 0, drill: 0, burrow: 0, crewT: 0 }, playtime: 0, crew: [], haul: {} };
 }
 
 export function moleNameScreen(onDone: (name: string) => void, onBack: () => void) {
@@ -117,6 +124,10 @@ export class MoleGame {
   private dugShown = -1;
   private trees: Vector3[] = [];
   private houses: Array<{ min: Vector3; max: Vector3 }> = [];
+  readonly burrow: Burrow;
+  /** Riding the rail cart: 0..1 along the rails, and which way. */
+  private ride: { t: number; dir: 1 | -1 } | null = null;
+  private upTab = 0;
   /** Tone-mapping exposure the renderer should use underground. */
   readonly exposure = 1.25;
   menuOpen = false;
@@ -150,6 +161,12 @@ export class MoleGame {
     this.yaw = j.yaw;
     this.soil.load(j.tunnels);
     if (!j.tunnels.length) this.firstDig();
+    // reputation arrived with M3: older saves get credit for what they already did
+    st.rep ??= (st.stolen ?? 0) * 8 + (st.biscuit ?? 0) * 2 + (st.mkt ? 40 : 0) + (st.duke ? 60 : 0);
+    st.shift ??= Math.floor(j.playtime / SHIFT);
+    this.burrow = new Burrow(this.soil, HOME);
+    d.scene.add(this.burrow.root, this.burrow.lightRoot);
+    this.applyUpgrades();
     // camera trail: back along the heading while that's open tunnel, else stay on the mole
     // walk back along the tunnel, bending with it, so the camera starts behind the mole
     const backDir = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -186,6 +203,7 @@ export class MoleGame {
     this.d.scene.remove(this.hole); this.hole.geometry.dispose(); (this.hole.material as any).dispose();
     this.market.dispose();
     this.d.scene.remove(this.sewer.root, this.sewer.lightRoot); this.sewer.dispose();
+    this.d.scene.remove(this.burrow.root, this.burrow.lightRoot); this.burrow.dispose();
     for (const sp of this.waterGlows) this.d.scene.remove(sp);
     this.menu?.root.remove();
     this.hills.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
@@ -312,7 +330,7 @@ export class MoleGame {
         sprite.position.copy(p);
         this.d.scene.add(sprite);
         const g: Glow = { pos: p, kind, sprite };
-        if (kind === 'find') g.item = rollFind();
+        if (kind === 'find') g.item = rollFind(1 - Math.pow(Math.random(), 1 + this.j.upgrades.nose * 0.35));
         else g.mesh = this.wormMesh(p);
         this.glows.push(g);
         have++;
@@ -365,7 +383,7 @@ export class MoleGame {
     if (p.y > G - 0.6) return stallUnder(p, 0.1) >= 0 ? POP : 'Too close to the street above. Pop up under the market stalls instead';
     if (p.y < G - 7) return 'Solid bedrock. Too deep to dig';
     if (p.x < -105 || p.x > 105 || p.z < -255 || p.z > -70) return 'The ground is too hard past here';
-    for (const h of this.houses) if (p.x > h.min.x + 0.3 && p.x < h.max.x - 0.3 && p.z > h.min.z + 0.3 && p.z < h.max.z - 0.3 && p.y > G - 2.6) return 'A stone foundation. You need stronger claws';
+    if (this.j.upgrades.claws < 2) for (const h of this.houses) if (p.x > h.min.x + 0.3 && p.x < h.max.x - 0.3 && p.z > h.min.z + 0.3 && p.z < h.max.z - 0.3 && p.y > G - 2.6) return 'A stone foundation. You need stronger claws';
     if (this.j.upgrades.claws < 1) for (const t of this.trees) if (Math.hypot(p.x - t.x, p.z - t.z) < 1.0 && p.y > G - 1.6) return 'Thick tree roots. You need sharper claws';
     if (Math.abs(p.x - CELLAR.x) < 1.05 && Math.abs(p.z - CELLAR.z) < 1.5 && p.y > CELLAR.y + 0.7) return 'The cellar floor above';
     return null;
@@ -384,6 +402,8 @@ export class MoleGame {
   update(dt: number): string | null {
     const j = this.j, inp = this.d.input.state;
     j.playtime += dt;
+    this.tickCrew();
+    this.burrow.update(dt, this.pos);
     if (this.fainting > 0) { this.updateFaint(dt); return null; }
     this.market.tick(dt);
     if (this.warm > 0 && --this.warm === 0) {
@@ -391,6 +411,7 @@ export class MoleGame {
       const hide = () => { if (!this.up) { this.market.root.visible = false; this.hole.visible = false; } if (!this.down) this.sewer.setActive(false); };
       if (this.d.compile) this.d.compile().then(hide, hide); else hide();
     }
+    if (this.ride) return this.updateRide(dt);
     if (this.down) return this.updateDown(dt);
     if (this.up) return this.updateUp(dt);
     // steer: the stick turns the snout; pitch is slower and limited so tunnels stay walkable
@@ -412,7 +433,7 @@ export class MoleGame {
         else if (why) {
           if (this.toastCD <= 0) { this.d.hud.toast(why); this.toastCD = 2.5; this.d.audio.play('bump'); }
         } else {
-          const k = this.hardness(head) * (1 + this.j.upgrades.claws * 0.35);
+          const k = this.hardness(head) * (1 + this.j.upgrades.claws * 0.35) * (this.j.upgrades.drill >= 2 ? 1.5 : 1);
           const step = Math.min(0.06, 0.75 * k * dt);
           const c = this.pos.clone().addScaledVector(fwd, 0.2);
           const a = this.lastCarve && this.lastCarve.distanceTo(c) < 0.3 ? this.lastCarve : c;
@@ -423,7 +444,7 @@ export class MoleGame {
           this.pos.addScaledVector(fwd, step);
           this.dug += step;
           j.story.dug = (j.story.dug ?? 0) + step;
-          j.stamina = Math.max(0, j.stamina - (6 / k) * dt);
+          j.stamina = Math.max(0, j.stamina - (6 / k) * (j.upgrades.drill >= 1 ? 0.5 : 1) * dt);
           digging = 1;
           if (j.stamina <= 0) this.d.hud.toast('Out of breath. Stop and rest a moment');
         }
@@ -469,9 +490,19 @@ export class MoleGame {
       if (g.mesh) { g.mesh.rotation.y += dt * 0.8; g.mesh.visible = this.soil.open(g.pos, -0.12); }
       if (dd < 0.34) {
         if (g.kind === 'worm') {
-          j.hunger = Math.min(hungerMax, j.hunger + 14);
-          j.story.worms = (j.story.worms ?? 0) + 1;
-          this.d.hud.toast(j.story.worms <= 5 ? `Ate a worm (${j.story.worms}/5)` : 'Ate a worm');
+          // with a pantry, a well-fed mole saves the worm for later, as real moles do
+          const room = this.pantryCap() - (j.story.pantry ?? 0);
+          if (j.upgrades.burrow >= 1 && room > 0 && j.hunger >= hungerMax * 0.75) {
+            j.story.pantry = (j.story.pantry ?? 0) + 1;
+            j.story.stored = (j.story.stored ?? 0) + 1;
+            this.burrow.setPantry(j.story.pantry);
+            this.d.hud.toast(`Saved a worm for the pantry (${j.story.pantry}/${this.pantryCap()})`);
+            if (j.chapter === 3) this.d.hud.goal(this.goal());
+          } else {
+            j.hunger = Math.min(hungerMax, j.hunger + 14);
+            j.story.worms = (j.story.worms ?? 0) + 1;
+            this.d.hud.toast(j.story.worms <= 5 ? `Ate a worm (${j.story.worms}/5)` : 'Ate a worm');
+          }
           this.d.audio.play('pickup');
         } else {
           const cap = 6 + j.upgrades.pack * 4;
@@ -540,12 +571,18 @@ export class MoleGame {
   /** Compass target: Biscuit's hatch when carrying valuables, the nearest worm when hungry, else home. */
   private target(): { pos: Vector3; label: string } | null {
     const j = this.j;
-    if (Object.entries(j.items).some(([k, n]) => n > 0 && ITEMS[k]?.kind === 'valuable')) return this.pos.distanceTo(CELLAR) > 2.5 ? { pos: CELLAR, label: 'Biscuit' } : null;
+    if (this.carrying() > 0) {
+      const ws = j.upgrades.burrow >= 3 && this.pos.distanceTo(this.burrow.workshop) < this.pos.distanceTo(CELLAR);
+      const at = ws ? this.burrow.workshop : CELLAR;
+      return this.pos.distanceTo(at) > (ws ? 1 : 2.5) ? { pos: at, label: ws ? 'Workshop' : 'Biscuit' } : null;
+    }
     if (j.hunger < 50) {
       let best: Glow | null = null, bd = 1e9;
       for (const g of this.glows) if (g.kind === 'worm') { const dd = g.pos.distanceTo(this.pos); if (dd < bd) { bd = dd; best = g; } }
       if (best) return { pos: best.pos, label: 'Worm' };
     }
+    if (Object.keys(j.haul).length && !this.down && !this.up && this.pos.distanceTo(HOME) > 1.5) return { pos: HOME, label: 'Haul' };
+    if (j.chapter === 3 && j.upgrades.crewT >= 1 && !j.crew.length && j.story.sewer && !this.down) return { pos: new Vector3(j.story.bwx, SEWER.y, j.story.bwz), label: 'Sewer' };
     if (j.chapter === 2 && j.story.sewer && !(j.story.mkt && j.story.duke) && !this.down) return { pos: new Vector3(j.story.bwx, SEWER.y, j.story.bwz), label: 'Sewer' };
     if (j.chapter === 2 && (j.story.stolen ?? 0) >= 3 && !j.story.sewer && !this.down) return { pos: new Vector3(this.pos.x < SEWER.x0 ? SEWER.x0 + 1 : this.pos.x > SEWER.x1 ? SEWER.x1 - 1 : this.pos.x, SEWER.y, SEWER.z), label: 'Running water' };
     if (j.chapter >= 2 && !this.up && !((j.story.stolen ?? 0) >= 3)) {
@@ -565,9 +602,27 @@ export class MoleGame {
 
   // ------------------------------------------------------------------ actions and story
   private action(pressed: boolean): string | null {
-    const j = this.j;
+    const j = this.j, st = j.story, B = this.burrow;
+    const flat = (p: Vector3, r: number, dy = 1.2) => Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < r && Math.abs(this.pos.y - p.y) < dy;
+    if (j.upgrades.burrow >= 5) {
+      if (this.pos.distanceTo(B.railA) < 0.55) { if (pressed) this.startRide(1); return 'Ride the cart to the sewer'; }
+      if (this.pos.distanceTo(B.railB) < 0.55) { if (pressed) this.startRide(-1); return 'Ride the cart home'; }
+    }
+    if (j.upgrades.burrow >= 4 && flat(B.hq, 0.75)) { if (pressed) this.openCrew(); return j.crew.length ? 'Crew map' : 'Map table'; }
+    if (j.upgrades.burrow >= 3 && flat(B.workshop, 0.6) && this.carrying() > 0) { if (pressed) this.openSell(true); return "Call Biscuit's runner"; }
     if (this.pos.distanceTo(HOME) < 1.0) {
-      if (j.stamina < 95) { if (pressed) { j.stamina = 100; this.d.hud.toast('A quick nap in the leaves'); this.d.save(); } return 'Nap in your nest'; }
+      const h = Object.values(j.haul).reduce((a, n) => a + n, 0);
+      if (h > 0) { if (pressed) this.collectHaul(); return `Collect the crew's haul (${h})`; }
+      const hungerMax = 100 + j.upgrades.belly * 40;
+      if ((st.pantry ?? 0) > 0 && j.hunger < hungerMax - 14) {
+        if (pressed) { st.pantry--; j.hunger = Math.min(hungerMax, j.hunger + 14); this.burrow.setPantry(st.pantry); this.d.hud.toast(`A worm from the pantry (${st.pantry} left)`); this.d.audio.play('pickup'); }
+        return `Eat from the pantry (${st.pantry})`;
+      }
+      if (j.stamina < 95) {
+        if (pressed) { j.stamina = 100; if (j.upgrades.burrow >= 2) j.hunger = Math.min(hungerMax, j.hunger + 8); this.d.hud.toast(j.upgrades.burrow >= 2 ? 'A nap under the glow mushrooms' : 'A quick nap in the leaves'); this.d.save(); }
+        return 'Nap in your nest';
+      }
+      if (j.crew.length && j.upgrades.burrow < 4) { if (pressed) this.openCrew(); return 'Crew board'; }
     }
     if (this.pos.distanceTo(CELLAR) < 1.4 && Object.entries(j.items).some(([k, n]) => n > 0 && ITEMS[k]?.kind === 'valuable')) {
       if (pressed) this.openSell();
@@ -638,8 +693,9 @@ export class MoleGame {
     if (lost) { if (pieces) this.d.hud.toast('You dropped everything you grabbed'); }
     else if (pieces) {
       for (const [k, n] of Object.entries(u.trip)) add(j.items, k, n);
-      j.coins += u.coins;
+      this.earn(u.coins);
       j.story.stolen = (j.story.stolen ?? 0) + pieces;
+      j.story.rep = (j.story.rep ?? 0) + pieces * 6;
       this.d.hud.toast(`Got away with it: ${[...Object.entries(u.trip).map(([k, n]) => `${ITEMS[k].icon}×${n}`), u.coins ? `${u.coins} Coins` : ''].filter(Boolean).join('  ')}`);
       this.d.audio.play('coin');
     }
@@ -652,7 +708,7 @@ export class MoleGame {
     this.market.root.visible = false;
     this.hole.visible = false;
     this.soil.root.visible = true;
-    this.light.intensity = 3.2;
+    this.light.intensity = this.lampI();
     this.bars.noticed.parentElement!.parentElement!.hidden = true;
     this.pos.copy(u.under); this.yaw = u.underYaw; this.pitch = 0;
     // the camera trail goes back down the tunnel the mole came up
@@ -779,7 +835,7 @@ export class MoleGame {
     this.soil.root.visible = true;
     this.d.input.setLabels('Dig', 'Sense');
     document.body.classList.remove('mole-away');
-    this.light.intensity = 3.2;
+    this.light.intensity = this.lampI();
     this.pos.copy(u.under); this.yaw = u.underYaw + Math.PI; this.pitch = 0;
     const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     // facing back up the tunnel: the camera sits at the sewer end of it
@@ -900,18 +956,215 @@ export class MoleGame {
       }).join('');
       return `<p class="owner">A mouse in a waistcoat opens the door a crack, sniffs you, and waves you through. Lanterns, stalls of bottle caps and buttons, a toad weighing seeds. Gus the toad runs the buying counter.</p>
         <p class="fine">Gus pays 90% of value for valuables and full price for food${cut < 1 ? '. <b>The Duke\'s rats take 30%</b> of every sale until you pay him off' : ''}.</p>
-        ${rows || '<p class="fine">Nothing to sell. Bring finds, or food from the farmers\' market.</p>'}`;
+        ${rows || '<p class="fine">Nothing to sell. Bring finds, or food from the farmers\' market.</p>'}
+        ${this.hireHtml()}`;
     };
     this.showMenu('molemarket', 'The Animal Market', render(), (b) => {
+      if (b.dataset.x!.startsWith('hire:')) { this.hire(b.dataset.x!.slice(5)); this.menu!.q('.body').innerHTML = render(); return; }
       const d = ITEMS[b.dataset.x!];
       if (!d || !count(j.items, d.id)) return;
       const price = Math.max(1, Math.round(d.price * (d.kind === 'valuable' ? 0.9 : 1) * this.dukeCut()));
-      add(j.items, d.id, -1); j.coins += price;
+      add(j.items, d.id, -1); this.earn(price);
       this.d.audio.play('coin');
       this.d.hud.setCoins(j.coins, 0, true);
       this.menu!.q('.body').innerHTML = render();
     });
     this.checkChapter();
+  }
+
+  // ------------------------------------------------------------------ upgrades, reputation, crew, burrow (M3)
+  /** Coins from a sale or a theft: they also build your name in the Animal Market. */
+  private earn(n: number) {
+    this.j.coins += n;
+    this.j.story.rep = (this.j.story.rep ?? 0) + n;
+  }
+  private lampI() { return this.j.upgrades.lamp ? 4.6 : 3.2; }
+  private pantryCap() { return this.j.upgrades.burrow >= 4 ? 24 : 12; }
+  private carrying() { return Object.entries(this.j.items).reduce((a, [k, n]) => a + (ITEMS[k]?.kind === 'valuable' ? n : 0), 0); }
+
+  /** Make the world match what's been bought: gear on the mole, lamp, burrow rooms, pantry, haul and crew. */
+  applyUpgrades() {
+    const j = this.j, u = j.upgrades, st = j.story;
+    this.mole.setGear(u.lamp, u.pack);
+    if (!this.up && !this.down) this.light.intensity = this.lampI();
+    this.light.distance = u.lamp ? 9 : 6;
+    this.burrow.build(u.burrow, (n) => !!st[`rm${n}`], (n) => { st[`rm${n}`] = 1; });
+    this.burrow.setPantry(st.pantry ?? 0);
+    this.burrow.setHaul(Object.values(j.haul).reduce((a, n) => a + n, 0));
+    this.burrow.setCrew(j.crew);
+  }
+
+  /** End of a shift: pay wages (Coins and a worm each), and the diggers bring a haul home. */
+  private tickCrew() {
+    const j = this.j, st = j.story;
+    const n = Math.floor(j.playtime / SHIFT);
+    if (n <= (st.shift ?? 0)) return;
+    st.shift = n;
+    if (!j.crew.length) return;
+    let paid = 0, got = 0, hungry = 0;
+    const quit: Digger[] = [];
+    for (const d of j.crew) {
+      if (!d.site) { d.happy = Math.min(100, d.happy + 5); continue; }
+      if (j.coins >= d.wage) { j.coins -= d.wage; paid += d.wage; d.happy = Math.min(100, d.happy + 3); } else d.happy -= 25;
+      if ((st.pantry ?? 0) > 0) { st.pantry--; d.happy = Math.min(100, d.happy + 2); } else { d.happy -= 12; hungry++; }
+      for (const id of haul(d, j.upgrades.crewT, n)) { add(j.haul, id, 1); got++; }
+      if (d.happy <= 0) quit.push(d);
+    }
+    for (const d of quit) j.crew = j.crew.filter((x) => x !== d);
+    this.d.hud.setCoins(j.coins, 0, true);
+    this.burrow.setPantry(st.pantry ?? 0);
+    this.burrow.setHaul(Object.values(j.haul).reduce((a, k) => a + k, 0));
+    this.burrow.setCrew(j.crew);
+    if (quit.length) { this.d.hud.banner(`${quit.map((d) => d.name).join(' and ')} quit`, 'Unpaid and hungry'); this.d.audio.play('drop'); }
+    else if (got || paid) this.d.hud.toast(`Shift over: ${got} finds waiting at the nest · wages ${paid} Coins${hungry ? ` · ${hungry} went without a worm` : ''}`);
+    if (j.chapter === 3) this.d.hud.goal(this.goal());
+  }
+
+  private collectHaul() {
+    const j = this.j, list = Object.entries(j.haul).filter(([, n]) => n > 0);
+    for (const [k, n] of list) add(j.items, k, n);
+    j.haul = {};
+    j.story.hauls = (j.story.hauls ?? 0) + 1;
+    this.burrow.setHaul(0);
+    this.d.hud.toast(`Collected: ${list.map(([k, n]) => `${ITEMS[k].icon}×${n}`).join('  ')}`);
+    this.d.audio.play('coin');
+    this.checkChapter();
+    this.d.hud.goal(this.goal());
+    this.d.save();
+  }
+
+  /** The crew board (the map table once the HQ is dug): send diggers to sites, or let them go. */
+  private openCrew() {
+    const j = this.j;
+    const render = () => {
+      const room = crewRoom(j);
+      const cards = j.crew.map((d) => {
+        const sites = [{ id: '', name: 'Rest' }, ...SITES.filter((x) => j.upgrades.crewT >= x.tier)];
+        const mood = d.happy > 70 ? 'Happy' : d.happy > 40 ? 'Fine' : d.happy > 20 ? 'Grumbling' : 'About to quit';
+        return `<div class="up crewcard"><div><b>${esc(d.name)}</b><span>Dig ${stars(d.dig)} · Nose ${stars(d.nose)}</span><span>${esc(d.trait)}: ${esc(DIG_TRAITS[d.trait])}</span><span>Wage ${d.wage} Coins + a worm a shift · ${mood}</span>
+          <div class="sites">${sites.map((x) => `<button type="button" data-x="site:${d.id}:${x.id}" class="${d.site === x.id ? 'on' : ''}">${esc(x.name)}</button>`).join('')}<button type="button" class="link" data-x="fire:${d.id}">Let go</button></div></div></div>`;
+      }).join('');
+      const next = (SHIFT - (j.playtime % SHIFT)) | 0;
+      return `<p class="fine">Shifts end every ${Math.round(SHIFT / 60 * 10) / 10} minutes of play (next in ${next} s). Diggers want their wage and a worm from the pantry (${j.story.pantry ?? 0} stored). Hauls pile up by your nest.</p>
+        ${cards || '<p class="fine">No diggers yet. Hire them at the Animal Market, behind the door in the sewer.</p>'}
+        <p class="fine">${j.crew.length}/${room} bunks${room < 6 && j.upgrades.crewT ? ' · dig the Burrow HQ for 6' : ''}${j.upgrades.crewT < 3 ? ' · Tunnel maps open the deep clay' : ''}</p>`;
+    };
+    this.showMenu('molecrew', j.upgrades.burrow >= 4 ? 'The map room' : 'Crew board', render(), (b) => {
+      const [kind, id, site] = b.dataset.x!.split(':');
+      const d = j.crew.find((x) => x.id === id);
+      if (!d) return;
+      if (kind === 'site') { d.site = site; this.d.audio.play('ui'); }
+      if (kind === 'fire') { j.crew = j.crew.filter((x) => x !== d); this.d.hud.toast(`${d.name} packs up and waddles off`); }
+      this.burrow.setCrew(j.crew);
+      this.menu!.q('.body').innerHTML = render();
+    });
+  }
+
+  /** Candidates on Gus's notice board: three a shift, never someone already hired. */
+  private candidates() {
+    const st = this.j.story, out: Digger[] = [];
+    for (let k = 0; out.length < 3 && k < 12; k++) {
+      const c = digCandidate((st.shift ?? 0) * 3 + k + 1);
+      if (!this.j.crew.some((d) => d.id === c.id) && !(st[`hired_${c.id}`])) out.push(c);
+    }
+    return out;
+  }
+
+  private hireHtml() {
+    const j = this.j;
+    if (j.upgrades.crewT < 1) return j.chapter >= 3 ? '<p class="fine">A notice board by the door: <i>Diggers for hire</i>. Buy the Hiring notice (Upgrades → Crew) to post a job.</p>' : '';
+    const full = j.crew.length >= crewRoom(j);
+    return `<h3>Diggers for hire</h3>${this.candidates().map((c) => `<div class="up"><div><b>${esc(c.name)}</b><span>Dig ${stars(c.dig)} · Nose ${stars(c.nose)}</span><span>${esc(c.trait)} · wage ${c.wage} a shift</span></div><button type="button" data-x="hire:${c.id}" class="nocoin" ${full ? 'disabled' : ''}>Hire</button></div>`).join('')}
+      <p class="fine">${full ? `No bunks free (${j.crew.length}/${crewRoom(j)}).` : `${j.crew.length}/${crewRoom(j)} bunks.`} New faces each shift.</p>`;
+  }
+
+  private hire(id: string) {
+    const j = this.j, c = this.candidates().find((x) => x.id === id);
+    if (!c || j.crew.length >= crewRoom(j)) return;
+    c.site = 'square';
+    j.crew.push(c);
+    j.story[`hired_${c.id}`] = 1;
+    this.burrow.setCrew(j.crew);
+    this.d.audio.play('levelup');
+    this.d.hud.toast(`${c.name} signs on and heads off to dig under the square`);
+    this.checkChapter();
+  }
+
+  // ------------------------------------------------------------------ rail cart
+  private startRide(dir: 1 | -1) {
+    this.ride = { t: dir > 0 ? 0 : 1, dir };
+    this.d.audio.play('ui');
+    this.d.hud.toast(dir > 0 ? 'Hold on to your hat' : 'Home we go');
+  }
+
+  private updateRide(dt: number): string | null {
+    const r = this.ride!, B = this.burrow, { yaw, pitch, d } = B.railDir();
+    r.t = MathUtils.clamp(r.t + r.dir * dt / 5.5, 0, 1);
+    const e = r.t * r.t * (3 - 2 * r.t);
+    this.pos.copy(B.railA).lerp(B.railB, e);
+    B.cart.position.copy(this.pos).add(new Vector3(0, -0.21 * 1.15 + 0.012, 0));
+    this.mole.root.position.copy(B.cart.position).add(new Vector3(0, 0.03, 0));
+    this.mole.root.rotation.set(-pitch * r.dir, r.dir > 0 ? yaw : yaw + Math.PI, 0, 'YXZ');
+    this.mole.dig = 0; this.mole.walk = 0; this.mole.update(dt);
+    const fwd = d.clone().multiplyScalar(r.dir);
+    const cam = this.d.camera;
+    cam.position.copy(this.pos).addScaledVector(fwd, -0.7).add(new Vector3(0, 0.2, 0));
+    cam.lookAt(this.pos.clone().addScaledVector(fwd, 0.6));
+    this.light.position.copy(cam.position).addScaledVector(fwd, 0.2);
+    this.d.hud.update(dt, cam, { stamina: this.j.stamina, staminaMax: 100, heading: this.yaw, target: null, birdPos: this.pos });
+    if ((r.dir > 0 && r.t >= 1) || (r.dir < 0 && r.t <= 0)) {
+      this.ride = null;
+      this.yaw = r.dir > 0 ? yaw : yaw + Math.PI; this.pitch = 0;
+      this.pos.addScaledVector(fwd, 0.15);
+      const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      this.trail = this.trail.map((_, i) => { const p = this.pos.clone().addScaledVector(back, i * 0.03); return this.soil.open(p, 0.03) ? p : this.pos.clone(); });
+      this.d.audio.play('drop');
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ upgrade screen
+  /** The mole's Upgrades screen (game.ts owns the Screen; this fills it). */
+  renderUpgrades(s: Screen, onBuy: () => void) {
+    const j = this.j;
+    const render = () => {
+      const tabs = MOLE_TRACKS.map((tr, i) => {
+        const n = moleNext(j, tr), dot = n < 5 && moleCanBuy(j, tr, n);
+        return `<button type="button" data-tab="${i}" class="${i === this.upTab ? 'on' : ''}">${tr.icon} ${tr.name}${dot ? '<b class="dot"></b>' : ''}</button>`;
+      }).join('');
+      const tr = MOLE_TRACKS[this.upTab], n = moleNext(j, tr);
+      const rows = tr.tiers.map((t, i) => {
+        const have = moleOwned(j, t), why = have ? null : moleBlocker(j, tr, i);
+        const right = have ? '<em>Owned</em>' : why ? `<em class="lock">🔒 ${esc(why)}</em>` : `<button type="button" data-tier="${i}" ${j.coins < t.cost ? 'disabled' : ''}>${t.cost}</button>`;
+        return `<div class="up tier${have ? ' have' : ''}${i === n ? ' next' : ''}"><div><b><small>${i + 1}</small> ${esc(t.name)}</b><span>${esc(t.what)}</span></div>${right}</div>`;
+      }).join('');
+      const rep = j.story.rep ?? 0, lvl = repLevel(rep), nxt = REP_LEVELS[lvl];
+      s.q('.body').innerHTML = `<p class="coins">You have <b>${j.coins}</b> Coins · reputation <b>${REP_LEVELS[lvl - 1].name}</b>${nxt ? ` <small>(${Math.floor(rep)}/${nxt.at})</small>` : ''}</p><div class="tabs">${tabs}</div>${rows}
+        ${tr.id === 'crew' && j.crew.length ? `<p class="fine">${j.crew.length} digger${j.crew.length > 1 ? 's' : ''} on the payroll. Manage them at the ${j.upgrades.burrow >= 4 ? 'map table in the HQ' : 'crew board in your nest'}.</p>` : ''}
+        <p class="fine">Each tier needs the reputation of its number. Selling and stealing build your name.</p>`;
+    };
+    s.root.onclick = (e) => {
+      const el = e.target as HTMLElement;
+      const tab = el.closest('button[data-tab]') as HTMLButtonElement | null;
+      if (tab) { this.upTab = Number(tab.dataset.tab); this.d.audio.play('ui'); render(); return; }
+      const b = el.closest('button[data-tier]') as HTMLButtonElement | null;
+      if (!b) return;
+      const tr = MOLE_TRACKS[this.upTab], i = Number(b.dataset.tier), t = tr.tiers[i];
+      if (!moleCanBuy(j, tr, i)) return;
+      j.coins -= t.cost;
+      for (const [k, v] of Object.entries(t.sets)) (j.upgrades as any)[k] = Math.max((j.upgrades as any)[k] ?? 0, v as number);
+      j.story.ups = (j.story.ups ?? 0) + 1;
+      this.applyUpgrades();
+      this.d.compile?.();
+      this.d.audio.play('levelup');
+      this.d.hud.banner(t.name, `${tr.name} · tier ${i + 1}`);
+      this.d.hud.setCoins(j.coins, 0, true);
+      this.checkChapter();
+      this.d.hud.goal(this.goal());
+      onBuy();
+      render();
+    };
+    render();
   }
 
   goal(): string {
@@ -928,11 +1181,24 @@ export class MoleGame {
       if (!st.mkt) return `Find the Animal Market door in the sewer: follow the lantern light ${(st.bwx ?? 0) < DOOR_X ? 'east' : 'west'}`;
       if (!st.duke) return (st.dukeMet ? 'Pay The Duke his 100 Coins' : 'Someone is holding court in the sewer, under the candle. Go and see') + ` (${this.down ? (this.pos.x > DUKE_X ? 'west' : 'east') : 'west of the market door'})`;
     }
-    return 'Chapter 3 comes next: your first crew and a burrow HQ. Keep digging, stealing and selling';
+    if (j.chapter === 3) {
+      if (j.upgrades.burrow < 1) return 'Open the menu, Upgrades → Burrow, and dig a pantry';
+      if ((st.stored ?? 0) < 3) return `Eat until you're full: then worms go to the pantry (${st.stored ?? 0}/3 stored)`;
+      if (j.upgrades.crewT < 1) return 'Buy the Hiring notice (Upgrades → Crew) so you can hire diggers';
+      if (!j.crew.length) return 'Hire a digger at the Animal Market, through the door in the sewer';
+      if (Object.keys(j.haul).length) return "Collect your crew's haul at the nest";
+      return `Your digger is out under the square. The haul comes home when the shift ends (${(SHIFT - (j.playtime % SHIFT)) | 0} s)`;
+    }
+    return 'Chapter 4 arrives in the next update. Grow the crew, dig the HQ, and keep selling';
   }
 
   private checkChapter() {
     const j = this.j, st = j.story;
+    if (j.chapter === 3 && j.upgrades.burrow >= 1 && (st.stored ?? 0) >= 3 && j.crew.length && (st.hauls ?? 0) >= 1) {
+      j.chapter = 4;
+      setTimeout(() => { this.d.hud.banner('Chapter 3 complete', 'Going pro'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); }, 1800);
+      this.d.save();
+    }
     if (j.chapter === 2 && st.popped && (st.stolen ?? 0) >= 3 && st.sewer && st.mkt && st.duke) {
       j.chapter = 3;
       setTimeout(() => { this.d.hud.banner('Chapter 2 complete', 'Making a name'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); }, 2600);
@@ -946,14 +1212,18 @@ export class MoleGame {
     }
   }
 
-  private openSell() {
+  private openSell(runner = false) {
     const j = this.j;
     this.sell ??= new Screen('molesell', `<div class="panel tall"><h2>Biscuit's cellar hatch</h2><div class="body"></div><button type="button" class="primary" data-a="back">Done</button></div>`);
     const s = this.sell;
+    s.q('h2').textContent = runner ? "Biscuit's runner" : "Biscuit's cellar hatch";
+    const hello = runner
+      ? `<p class="owner">You tug the speaking tube. A distant purr echoes down: <b>"Send it up, little partner."</b> A string basket comes rattling down the pipe.</p>`
+      : `<p class="owner">The hatch creaks open. <b>Biscuit</b> peers down. "A mole. With pockets. How enterprising."</p>`;
     const rate = () => 0.6 + 0.4 * Math.min(100, j.story.biscuit ?? 0) / 100;
     const render = () => {
       const vals = Object.values(ITEMS).filter((d) => d.kind === 'valuable' && count(j.items, d.id) > 0);
-      s.q('.body').innerHTML = `<p class="owner">The hatch creaks open. <b>Biscuit</b> peers down. "A mole. With pockets. How enterprising."</p>
+      s.q('.body').innerHTML = `${hello}
         <p class="fine">Biscuit pays ${Math.round(rate() * 100)}% of value · reputation ${Math.round(j.story.biscuit ?? 0)}/100</p>
         ${vals.map((d) => `<div class="up"><div><b>${d.icon} ${esc(d.name)}</b><span>${d.rarity} · you have ${count(j.items, d.id)}</span></div><button type="button" data-s="${d.id}">${Math.round(d.price * rate())}</button></div>`).join('') || '<p class="fine">Nothing left to sell.</p>'}`;
     };
@@ -966,7 +1236,7 @@ export class MoleGame {
       if (!count(j.items, d.id)) return;
       const price = Math.round(d.price * rate());
       add(j.items, d.id, -1);
-      j.coins += price;
+      this.earn(price);
       j.story.biscuit = Math.min(100, (j.story.biscuit ?? 0) + (d.rarity === 'Common' ? 2 : d.rarity === 'Uncommon' ? 5 : 12));
       j.story.sold = 1;
       this.d.audio.play('coin');

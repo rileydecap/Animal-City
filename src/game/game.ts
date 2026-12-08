@@ -343,8 +343,13 @@ export class Game {
     const vals = Object.entries(j.items).filter(([k, n]) => n > 0 && ITEMS[k]).map(([k, n]) => `${ITEMS[k].icon} ${ITEMS[k].name} ×${n}`).join(', ');
     this.screens.journal.q('.body').innerHTML = `
       <p><b>${esc(j.name)}</b>, a mole of Old Town</p>
-      <h3>Chapter ${j.chapter}: ${j.chapter === 1 ? 'Nobody' : 'Under the streets'}</h3>
-      ${j.chapter === 1 ? step(`Dig 8 metres of tunnel (${Math.min(8, Math.floor(st.dug ?? 0))}/8)`, (st.dug ?? 0) >= 8) + step(`Eat 5 worms (${Math.min(5, st.worms ?? 0)}/5)`, (st.worms ?? 0) >= 5) + step("Sell a find at Biscuit's cellar hatch", !!st.sold) : '<p>More of the mole\'s story arrives in the next update. Keep digging: worms keep you going and Biscuit buys anything shiny.</p>'}
+      <h3>Chapter ${j.chapter}: ${['Nobody', 'Under the streets', 'Going pro', 'Boss of the underground', 'The deep plan'][j.chapter - 1] ?? 'Free digging'}</h3>
+      ${j.chapter === 1 ? step(`Dig 8 metres of tunnel (${Math.min(8, Math.floor(st.dug ?? 0))}/8)`, (st.dug ?? 0) >= 8) + step(`Eat 5 worms (${Math.min(5, st.worms ?? 0)}/5)`, (st.worms ?? 0) >= 5) + step("Sell a find at Biscuit's cellar hatch", !!st.sold)
+        : j.chapter === 2 ? step(`Steal 3 things from the market (${Math.min(3, st.stolen ?? 0)}/3)`, (st.stolen ?? 0) >= 3) + step('Break into the old sewer', !!st.sewer) + step('Find the Animal Market', !!st.mkt) + step('Deal with The Duke', !!st.duke)
+        : j.chapter === 3 ? step('Dig a pantry', j.upgrades.burrow >= 1) + step(`Store 3 worms (${Math.min(3, st.stored ?? 0)}/3)`, (st.stored ?? 0) >= 3) + step('Hire a digger', j.crew.length > 0) + step("Collect the crew's first haul", (st.hauls ?? 0) >= 1)
+        : `<p>${esc(m.goal())}</p>`}
+      <p><small>Next: ${esc(m.goal())}</small></p>
+      ${j.crew.length ? `<h3>Crew</h3><p><small>${j.crew.map((d) => `${esc(d.name)} (${esc(d.trait)})`).join(', ')}</small></p>` : ''}
       <h3>Your pockets</h3>
       <p><small>${esc(vals || 'Empty')}</small></p>
       <p>${Math.floor(st.dug ?? 0)} m dug · ${st.worms ?? 0} worms eaten · ${j.coins} Coins</p>
@@ -354,7 +359,7 @@ export class Game {
   }
 
   private openMoleUpgrades() {
-    this.screens.upgrades.q('.body').innerHTML = `<p class="fine">Mole upgrades (claws, belly, nose and pack) open in chapter 2, coming in the next update. Save up your Coins.</p>`;
+    this.mole!.renderUpgrades(this.screens.upgrades, () => this.save());
     this.swap('upgrades');
   }
 
