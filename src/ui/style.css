@@ -309,3 +309,5 @@ body.mole-away .tbtn.dive { display: none; }
 body.mole:has(.screen:not([hidden])) .hud-goal { visibility: hidden; }
 .molecrew .crewcard .sites button { min-height: 44px; }
 body.mole-ride .tbtn.dive, body.mole-ride .tbtn.flap { display: none; }
+body.mole-cine .hud-goal, body.mole-cine .hud-compass, body.mole-cine .mole-hud { visibility: hidden; }
+.moleend .panel { max-height: calc(100dvh - 24px); overflow-y: auto; }

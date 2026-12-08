@@ -34,3 +34,11 @@ Follow how the mole was added (`src/mole/`, `src/animals/mole.ts`). Plan milesto
 - Crew on play-time shifts (`Math.floor(playtime / SHIFT)` stored in `story.shift`), not wall time: no offline exploits, and pausing pauses wages. Guarantee at least 1 item per shift so the first wait never pays nothing.
 - `renderer.compileAsync` must not overlap: main.ts serialises it (`compiling ??= …`).
 - Fast travel (rail cart): its own `ride` mode with a `body.<animal>-ride` class to hide unused buttons; end it inside the destination (e.g. call `enterSewer`) instead of leaving the player at a wall.
+
+## Story chapters and scenes (learned on mole M4)
+- Never use `setTimeout` for story beats: it fires after quit, over the title or another animal. Use the controller's game-clock queue (`this.later(ms, fn)` run from `update()` and `idle()`, cleared in `dispose`).
+- Anything shown once (an ending card) must also be re-offered on load if the flag isn't set (`chapter >= 6 && !story.endSeen`).
+- `dispose()` must remove every body class the journey adds (`<animal>`, `-away`, `-ride`, `-cine`), or the next game loses its buttons.
+- A short scripted scene = a `cine` mode in `update()`: fixed camera, hide HUD with a `body.<animal>-cine` class, its own light (the scene's own lamps may vanish with the props), then restore everything at the end.
+- Groups that tip or fall need a pivot: set the group's position to the pivot and make the children relative, or rotations fling them from the world origin.
+- Story targets: rebuild Sense glows/compass targets from flags in one `refreshStory()`; hide them in every non-dig mode (they draw with depthTest off).

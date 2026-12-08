@@ -3,7 +3,7 @@
 // running east-west, a slow channel of water between two stone ledges, iron
 // pipes, daylight falling through street grates, The Duke holding court on a
 // sardine-tin throne, and the hidden door of the Animal Market.
-import { Group, Mesh, Vector3, CylinderGeometry, BoxGeometry, PlaneGeometry, CircleGeometry, SphereGeometry, TorusGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, PointLight, AdditiveBlending, DoubleSide, BackSide } from 'three/webgpu';
+import { Group, Mesh, Vector3, MathUtils, CylinderGeometry, BoxGeometry, PlaneGeometry, CircleGeometry, SphereGeometry, TorusGeometry, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, PointLight, AdditiveBlending, DoubleSide, BackSide } from 'three/webgpu';
 import { positionWorld, positionLocal, mx_noise_float, mix, color, vec3, float, floor, fract, smoothstep, atan, time, sin, uv, texture, abs } from 'three/tsl';
 import { Rat } from '../animals/rat';
 import { makeCritter, type Critter } from '../game/critters';
@@ -27,6 +27,7 @@ export class Sewer {
   private guards: Rat[] = [];
   /** The Duke's court (throne, candle, guards): it can collapse into the channel. */
   readonly court = new Group();
+  private pivot = new Vector3(DUKE_X, LEDGE.y, LEDGE.z1);
   private courtLight: PointLight | null = null;
   private hole: Mesh | null = null;
   private doorman: Critter;
@@ -127,6 +128,9 @@ export class Sewer {
     wax.position.set(DUKE_X - 0.2, LEDGE.y + 0.025, LEDGE.z0 + 0.06); this.court.add(wax);
     const flame = new Mesh(new SphereGeometry(0.008, 8, 6).scale(1, 1.8, 1), new MeshBasicNodeMaterial({ color: 0xffc070 }));
     flame.position.set(DUKE_X - 0.2, LEDGE.y + 0.062, LEDGE.z0 + 0.06); this.court.add(flame);
+    // pivot the court about the throne so it can tip over the ledge edge
+    this.court.position.copy(this.pivot);
+    for (const c of this.court.children) c.position.sub(this.pivot);
     const cl = new PointLight(0xffa850, 0, 2.6, 1.8); cl.position.set(DUKE_X - 0.2, LEDGE.y + 0.15, LEDGE.z0 + 0.15); cl.userData.on = 1.4; cl.userData.flicker = true; this.root.add(cl); this.courtLight = cl; this.lights.push(cl);
     // ---- the Animal Market door: an old cupboard door set into the bricks, a painted sign, a lantern and a mouse on the door
     const wood = new MeshStandardNodeMaterial({ roughness: 0.75 });
@@ -193,16 +197,17 @@ export class Sewer {
   /** Collapse k = 0..1: the ledge gives way, the court tips into the channel and floats off. */
   sinkCourt(k: number) {
     const e = k * k;
-    this.court.position.set(e * 0.9, -Math.min(1, k * 1.6) * 0.42 + Math.sin(k * 20) * 0.01 * (1 - k), Math.min(1, k * 1.6) * 0.55);
-    this.court.rotation.set(Math.min(1, k * 2) * 0.5, 0, Math.sin(k * 9) * 0.15);
-    for (const g of this.guards) g.root.position.x += (g.root.position.x < DUKE_X ? -1 : 1) * 0.012;
+    // tip forward over the ledge edge (toward the water), drop in, then drift off downstream
+    const tip = Math.min(1, k * 2.2), fall = MathUtils.clamp((k - 0.3) / 0.4, 0, 1);
+    this.court.position.set(this.pivot.x + e * 1.2, this.pivot.y - fall * 0.5 + Math.sin(k * 18) * 0.012 * (1 - k), this.pivot.z + fall * 0.35);
+    this.court.rotation.set(tip * 0.9, 0, Math.sin(k * 9) * 0.12);
     if (k >= 1) this.courtGone();
   }
   /** After the collapse: no court, a ragged hole in the ledge where it stood. */
-  courtGone() {
+  courtGone(hole = true) {
     this.court.visible = false;
     if (this.courtLight) this.courtLight.userData.on = 0;
-    if (!this.hole) {
+    if (hole && !this.hole) {
       const m = new MeshStandardNodeMaterial({ color: 0x050403, roughness: 1 });
       this.hole = new Mesh(new CircleGeometry(0.2, 18), m);
       this.hole.rotation.x = -Math.PI / 2; this.hole.scale.set(1.6, 1, 0.8);
