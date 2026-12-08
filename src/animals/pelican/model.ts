@@ -23,7 +23,7 @@ const C = (h: number) => new Color(h); // sRGB hex -> linear Color
 const PAL = {
   crown: C(0xe9dca2), head: C(0xf1ece0), foreneck: C(0xeae4d6), hindneck: C(0x3e2417),
   back: C(0x5e5042), backEdge: C(0x84796a), belly: C(0x3a322a), tail: C(0x3a332c),
-  primary: C(0x1f1c1a), secondary: C(0x2f2a26), covert: C(0x5c544a), covertEdge: C(0x7d7466), under: C(0x8a857d),
+  primary: C(0x1f1c1a), secondary: C(0x2f2a26), covert: C(0x5c544a), covertEdge: C(0x7d7466), under: C(0x6d675f),
   bill: C(0x8a8278), billTip: C(0x9c6a52), pouch: C(0x2c2b26), skin: C(0x6f5a55), feet: C(0x2a2927),
 };
 
@@ -509,8 +509,8 @@ export class Pelican {
     this.feathers.forEach((f, i) => {
       if (f.wing === 0) {
         // tail fan at the tail tip, pointing back, spreading more in flight
-        const spread = MathUtils.lerp(1, 0.35, fold);
-        Z.set(Math.sin(f.fan * spread), 0.12, -Math.cos(f.fan * spread)).normalize();
+        const spread = MathUtils.lerp(1, 0.1, fold);
+        Z.set(Math.sin(f.fan * spread), MathUtils.lerp(0.12, -0.08, fold), -Math.cos(f.fan * spread)).normalize();
         Y.set(0, 1, 0.12).normalize();
         P.set((f.t - 0.5) * 0.06, 0.125 + f.layer * 0.002, -0.46);
       } else {

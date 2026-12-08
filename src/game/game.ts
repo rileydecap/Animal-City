@@ -85,6 +85,8 @@ export class Game {
   }
 
   shake = 0;
+  /** Slow-motion seconds left (trust level-ups). */
+  slow = 0;
 
   async init() {
     await this.saves.load();
@@ -154,7 +156,7 @@ export class Game {
       paid: (b, t, n, tr) => { this.hud.paid(b, t, n, tr); this.refreshHud(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
-      levelUp: (lvl, name) => { this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
+      levelUp: (lvl, name) => { this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },
     });
     this.jobs.start();
     if (this.j.tutorial >= 99) this.hud.goal('Look for the orange lights: animals who need a ride');
@@ -353,14 +355,18 @@ export class Game {
       this.titleT += dt;
       this.flight.update(dt, { steerX: 0, steerY: 0, flap: false, dive: false, action: false, pause: false, usingTouch: false });
       const c = this.d.harbor.perch;
-      const a = 2.4 + this.titleT * 0.04;
-      cam.position.set(c.x + Math.sin(a) * 5.5, c.y + 1.2 + Math.sin(this.titleT * 0.2) * 0.3, c.z + Math.cos(a) * 5.5);
+      // opening move: from high over the harbour down to the pelican on its piling
+      const k = MathUtils.smoothstep(this.titleT, 0, 7);
+      const a = 2.4 + this.titleT * 0.04 - (1 - k) * 0.9;
+      const r = MathUtils.lerp(34, 5.5, k), h = MathUtils.lerp(16, 1.2, k);
+      cam.position.set(c.x + Math.sin(a) * r, c.y + h + Math.sin(this.titleT * 0.2) * 0.3, c.z + Math.cos(a) * r);
       cam.lookAt(c.x, c.y - 0.2, c.z);
       if (Math.abs(cam.fov - 50) > 0.1) { cam.fov = 50; cam.updateProjectionMatrix(); }
       return;
     }
     if (this.state === 'paused' && this.input.takePause() && this.screens.pause.open) { this.resume(); return; }
     if (this.state !== 'play') return;
+    if (this.slow > 0) { this.slow -= dt; dt *= 0.3; }
     const inp = this.input;
     if (this.jobs) this.jobs.touch = inp.state.usingTouch;
     inp.update();
