@@ -157,7 +157,7 @@ export class Water {
       const depth = mix(depth0, positionView.z.sub(sceneZ).max(0), valid);
       const below = viewportSharedTexture(ruvF).rgb;
       // Murky harbour water: green-teal, absorbs red quickly.
-      const absorb = exp(vec3(0.55, 0.16, 0.12).mul(depth).negate());
+      const absorb = exp(vec3(2.2, 0.95, 0.8).mul(depth).negate());
       const deep = vec3(0.012, 0.045, 0.05).mul(uDaylight.mul(0.95).add(0.05));
       // Sun light scattered back out of the water column (brighter on wave faces toward the sun).
       const sss = pow(max(dot(V, uSunDir.negate().add(Nf.mul(0.5)).normalize()), 0), 4)
@@ -165,7 +165,7 @@ export class Water {
       const body = mix(deep, below, absorb).add(sss);
 
       // ---------- foam: contact with geometry, and wave crests in chop
-      const contact = smoothstep(0.55, 0.0, depth0);
+      const contact = smoothstep(0.35, 0.0, depth0);
       const fN = mx_noise_float(vec3(xz.mul(2.2), t.mul(0.6))).mul(0.5).add(0.5);
       const fN2 = mx_noise_float(vec3(xz.mul(7.0), t.mul(1.1))).mul(0.5).add(0.5);
       const foamTex = smoothstep(0.35, 0.75, fN.mul(0.6).add(fN2.mul(0.4)));

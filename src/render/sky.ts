@@ -66,15 +66,18 @@ export class SkySystem {
     const L = this.light;
     L.shadow.mapSize.set(p.shadowMapSize, p.shadowMapSize);
     if (L.shadow.map) { L.shadow.map.dispose(); L.shadow.map = null; }
+    const sc = L.shadow.camera;
+    sc.near = 1; sc.far = 2000; sc.left = -1000; sc.right = 1000; sc.top = 1000; sc.bottom = -1000;
+    sc.updateProjectionMatrix();
     if (p.shadowCascades > 1) {
       this.csm = new CSMShadowNode(L, { cascades: p.shadowCascades, maxFar: p.shadowFar, mode: 'practical', lightMargin: 60 });
       this.csm.fade = true;
       L.shadow.shadowNode = this.csm;
     } else {
       this.csm = null;
-      L.shadow.shadowNode = null;
+      delete (L.shadow as any).shadowNode;
       const c = L.shadow.camera;
-      c.left = -35; c.right = 35; c.top = 35; c.bottom = -35; c.near = 1; c.far = 300;
+      c.left = -40; c.right = 40; c.top = 40; c.bottom = -40; c.near = 1; c.far = 400;
       c.updateProjectionMatrix();
     }
   }
@@ -155,7 +158,7 @@ export class SkySystem {
       L.color.setRGB(0.55, 0.65, 0.95);
       L.intensity = 0.25 * (1 - env.fog * 0.6);
     }
-    L.castShadow = L.intensity > 0.05;
+    
 
     this.bakeCooldown -= dt;
     if (env.skyVersion !== this.bakedVersion && this.bakeCooldown <= 0) this.bakeEnvironment();
@@ -172,7 +175,7 @@ export class SkySystem {
     this.envRT = rt;
     this.scene.environment = rt.texture;
     // Keep the ambient bright enough in deep night to read silhouettes.
-    this.scene.environmentIntensity = MathUtils.lerp(2.2, 0.9, env.daylight) * (1 - env.fog * 0.1);
+    this.scene.environmentIntensity = MathUtils.lerp(2.2, Number(new URLSearchParams(location.search).get('envi') ?? 0.35), env.daylight) * (1 - env.fog * 0.1);
   }
 }
 

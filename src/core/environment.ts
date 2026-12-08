@@ -70,7 +70,7 @@ export class EnvironmentState {
     // Simple, plausible sun path for a late-summer harbor: sunrise ~6:00, sunset ~20:00.
     const dayFrac = (this.hour - 6) / 14; // 0 at sunrise, 1 at sunset
     const elev = Math.sin(dayFrac * Math.PI) * MathUtils.degToRad(62) - MathUtils.degToRad(4);
-    const azim = MathUtils.degToRad(100 + dayFrac * 160); // east -> south -> west
+    const azim = MathUtils.degToRad(95 - dayFrac * 190); // east (+x) -> south over the water (+z) -> west
     this.sunDir.set(Math.cos(elev) * Math.sin(azim), Math.sin(elev), Math.cos(elev) * Math.cos(azim)).normalize();
     this.moonDir.set(-this.sunDir.x * 0.6 + 0.2, Math.max(0.35, -this.sunDir.y), -this.sunDir.z * 0.6).normalize();
 
@@ -86,7 +86,7 @@ export class EnvironmentState {
     this.sunColor.copy(low).lerp(mid, t1).lerp(high, t2);
     const overcast = MathUtils.clamp((this.cloudCover - 0.35) / 0.6, 0, 1);
     this.sunColor.lerp(new Color(0.75, 0.78, 0.82), overcast * 0.7);
-    this.sunIntensity = MathUtils.smoothstep(h, -0.04, 0.1) * (3.2 - overcast * 2.4) * (1 - this.fog * 0.45);
+    this.sunIntensity = MathUtils.smoothstep(h, -0.04, 0.1) * (5.5 - overcast * 4) * (1 - this.fog * 0.45);
 
     // Fog colour follows the sky near the horizon.
     const fogDay = new Color(0.72, 0.78, 0.84);

@@ -99,7 +99,7 @@ function bakePiling(): PBRMaps {
 function bakeBarnacles(): PBRMaps {
   const N = new PNoise(31);
   const b = newBake(S);
-  const algae = hex(0x2d3a1f), slime = hex(0x3f4a2a), shell = hex(0xb7ad9a), shellDark = hex(0x6f6a5e);
+  const algae = hex(0x2d3a1f), slime = hex(0x3f4a2a), shell = hex(0x8a8274), shellDark = hex(0x4f4b43);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const u = x / S, v = y / S;
     const w1 = worley(u, v, 22, 5), w2 = worley(u, v, 41, 6);
@@ -129,8 +129,10 @@ function bakeSidingMask() {
     const i = y * S + x;
     grain[i] = N.fbm(u, v, 3, 96, 3);
     lip[i] = bv; // 0 at bottom edge of board (shadowed lip), 1 at top
-    const peel = N2.fbm(u, v, 6, 6, 5) + (1 - bv) * 0.25 + Math.max(0, -grain[i]) * 0.6;
-    mask[i] = smooth(0.18, 0.24, peel); // 1 = bare wood
+    const patch = N2.fbm(u, v, 3, 3, 4);
+    const edgeWear = Math.pow(1 - bv, 6) * 0.5;
+    const peel = patch * 0.9 + edgeWear + Math.max(0, -grain[i]) * 0.25;
+    mask[i] = smooth(0.42, 0.47, peel); // 1 = bare wood
   }
   return { mask, grain, lip };
 }

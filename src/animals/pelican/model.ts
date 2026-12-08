@@ -21,8 +21,8 @@ const C = (h: number) => new Color(h); // sRGB hex -> linear Color
 // Plumage palette (adult brown pelican, early breeding).
 const PAL = {
   crown: C(0xe9dca2), head: C(0xf1ece0), foreneck: C(0xeae4d6), hindneck: C(0x3e2417),
-  back: C(0x77706a), backEdge: C(0xb9b3a8), belly: C(0x3a3530), tail: C(0x4a4540),
-  primary: C(0x1f1c1a), secondary: C(0x2f2a26), covert: C(0x8a837a), covertEdge: C(0xc8c2b5), under: C(0x9a948b),
+  back: C(0x4a453f), backEdge: C(0x8f897e), belly: C(0x26221f), tail: C(0x34302b),
+  primary: C(0x1f1c1a), secondary: C(0x2f2a26), covert: C(0x5a554e), covertEdge: C(0x8d877c), under: C(0x8a857d),
   bill: C(0x8f8476), billTip: C(0xb5785a), pouch: C(0x2c2b26), skin: C(0x6f5a55), feet: C(0x2a2927),
 };
 
@@ -56,7 +56,7 @@ function loft(curve: CatmullRomCurve3, prof: Profile, rings: number, seg: number
   }
   for (let i = 0; i < rings; i++) for (let j = 0; j < seg; j++) {
     const a = i * (seg + 1) + j, b = a + seg + 1;
-    idx.push(a, a + 1, b, b, a + 1, b + 1);
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
@@ -80,6 +80,7 @@ interface FeatherDef {
   tint: Color; tintEdge: Color;
   bend: number;
   fold: number;     // order in folded stack
+  fs: number; ft: number; tilt: number; // folded placement on the body: spine s, angle up the side, tilt toward the back
 }
 
 export interface PelicanPose {
@@ -100,6 +101,7 @@ export class Pelican {
   private leadingEdge: Mesh[] = [];
   private shoulder = { r: new Vector3(0.1, 0.17, 0.12), l: new Vector3(-0.1, 0.17, 0.12) };
   private tmpM = new Matrix4();
+  private foldCache: Array<{ pos: Vector3; dir: Vector3; up: Vector3 }> = [];
   private t = 0;
   private nextLook = 0;
   private lookTarget = { yaw: 0, pitch: 0 };
@@ -115,76 +117,83 @@ export class Pelican {
   }
 
   // ---------------------------------------------------------------- plumage colour (TSL)
-  /** Colour from body-loft coordinates: s = tail(0) -> head base(1), a = angle (0.25 = top, 0.75 = belly). */
+  /** Body colour from loft coords: s = tail(0) -> top of neck(1), a = angle (0.25 = back, 0.75 = belly). */
   private plumageColor(s: any, a: any) {
     const top = cos(a.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5); // 1 on the back, 0 on the belly
-    const neck = smoothstep(0.62, 0.7, s);
-    // body: silvery-brown back, darker belly
-    const body = mix(color(PAL.belly), color(PAL.back), smoothstep(0.25, 0.75, top));
-    // neck: white front, chestnut stripe down the back of the neck
-    const hind = smoothstep(0.6, 0.85, top).mul(smoothstep(0.66, 0.74, s));
+    const neck = smoothstep(0.64, 0.74, s);
+    const body = mix(color(PAL.belly), color(PAL.back), smoothstep(0.3, 0.8, top));
+    // neck: white front, chestnut stripe down the back of the neck (breeding plumage)
+    const hind = smoothstep(0.55, 0.8, top).mul(smoothstep(0.68, 0.78, s));
     const neckCol = mix(color(PAL.foreneck), color(PAL.hindneck), hind);
-    // a white collar band where neck meets breast
     let col = mix(body, neckCol, neck);
-    col = mix(col, color(PAL.tail), smoothstep(0.12, 0.0, s));
+    col = mix(col, color(PAL.tail), smoothstep(0.1, 0.0, s));
     return col;
   }
+  /** Head colour: white face, pale yellow crown. */
+  private headColor(s: any, a: any) {
+    const top = cos(a.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5);
+    return mix(color(PAL.head), color(PAL.crown), smoothstep(0.6, 0.9, top).mul(smoothstep(0.1, 0.4, s)));
+  }
 
-  private buildBody() {
-    // Spine: tail tip -> body -> shoulders -> S-curved neck resting on the shoulders.
-    const spine = new CatmullRomCurve3([
-      new Vector3(0, 0.08, -0.52), new Vector3(0, 0.1, -0.36), new Vector3(0, 0.11, -0.16), new Vector3(0, 0.13, 0.04),
-      new Vector3(0, 0.17, 0.18), new Vector3(0, 0.25, 0.25), new Vector3(0, 0.36, 0.25), new Vector3(0, 0.45, 0.19),
-      new Vector3(0, 0.5, 0.12),
-    ], false, 'centripetal');
-    const prof: Profile = (s) => {
-      const body = Math.sin(MathUtils.clamp((s - 0.02) / 0.62, 0, 1) * Math.PI);
-      const w = 0.03 + 0.15 * Math.pow(body, 0.7) * (s < 0.62 ? 1 : 0) + (s >= 0.6 ? MathUtils.lerp(0.09, 0.055, MathUtils.smoothstep(s, 0.6, 0.78)) : 0) * MathUtils.smoothstep(s, 0.52, 0.62);
-      const h = 0.025 + 0.14 * Math.pow(body, 0.75) * (s < 0.62 ? 1 : 0) + (s >= 0.6 ? MathUtils.lerp(0.09, 0.06, MathUtils.smoothstep(s, 0.6, 0.78)) : 0) * MathUtils.smoothstep(s, 0.52, 0.62);
-      return { w, h, dy: s < 0.6 ? -0.03 * body : 0 };
-    };
-    const g = loft(spine, prof, 72, 40);
-    this.bodyGeo = g;
+  private spine!: CatmullRomCurve3;
+  private prof!: Profile;
 
-    // Base skin layer
-    const base = new MeshPhysicalNodeMaterial({ roughness: 0.85, sheen: 0.6, sheenRoughness: 0.5 });
+  /** Head turn: vertices near the top of the neck rotate with the head (simple skinning in the shader). */
+  readonly uHeadYaw = uniform(0);
+  readonly uHeadPitch = uniform(0);
+  private headPivot = new Vector3(0, 0.47, 0.16);
+  private rotateHead(p: any, w: any) {
+    const piv = vec3(this.headPivot.x, this.headPivot.y, this.headPivot.z);
+    const q = p.sub(piv);
+    const yaw = this.uHeadYaw.mul(w), pitch = this.uHeadPitch.mul(w);
+    // pitch about X then yaw about Y
+    const y1 = q.y.mul(cos(pitch)).sub(q.z.mul(sin(pitch)));
+    const z1 = q.y.mul(sin(pitch)).add(q.z.mul(cos(pitch)));
+    const x2 = q.x.mul(cos(yaw)).add(z1.mul(sin(yaw)));
+    const z2 = q.x.mul(sin(yaw)).negate().add(z1.mul(cos(yaw)));
+    return vec3(x2, y1, z2).add(piv);
+  }
+
+  /** Base skin + instanced shell layers for a lofted plumage surface. */
+  private featherCoat(g: BufferGeometry, colorFn: (s: any, a: any) => any, opts: { thick: number; rows: number; cols: number; headW: (s: any) => any }) {
     const sp = attribute('sp', 'vec2');
-    base.colorNode = this.plumageColor(sp.x, sp.y).mul(0.7).mul(mix(float(1), float(0.55), uWetness));
-    base.sheenColorNode = vec3(0.35, 0.33, 0.3);
-    const body = new Mesh(g, base);
-    this.root.add(body);
+    const headW = opts.headW(sp.x);
+    const base = new MeshPhysicalNodeMaterial({ roughness: 0.85, sheen: 0.6, sheenRoughness: 0.5 });
+    base.positionNode = this.rotateHead(positionLocal, headW);
+    base.colorNode = colorFn(sp.x, sp.y).mul(0.55).mul(mix(float(1), float(0.55), uWetness));
+    base.sheenColorNode = vec3(0.3, 0.29, 0.27);
+    const baseMesh = new Mesh(g, base);
+    this.root.add(baseMesh);
+    const dbg = new URLSearchParams(location.search).get('pdbg');
+    if (dbg === 'shells') baseMesh.visible = false;
 
-    // Shell layers: one instanced draw, each instance one layer.
     const N = this.preset.featherShells;
     const shell = new MeshStandardNodeMaterial({ roughness: 0.8, alphaTest: 0.5, side: DoubleSide });
-    const L = float(instanceIndex).add(1).div(N); // 0..1 layer height
-    const thick = float(0.016).mul(smoothstep(0.0, 0.08, sp.x)).mul(mix(float(1), float(0.5), smoothstep(0.66, 0.8, sp.x)));
-    const wetClump = mix(float(1), float(0.55), uWetness);
+    const L = float(instanceIndex).add(1).div(N);
+    const thick = float(opts.thick).mul(smoothstep(0.0, 0.06, sp.x));
+    const wetClump = mix(float(1), float(0.5), uWetness);
     shell.positionNode = Fn(() => {
-      const wind = mx_noise_float(positionLocal.mul(9).add(time.mul(vec3(1.3, 0.4, 0.9)))).mul(0.0025).mul(L.mul(L));
-      const back = vec3(0, -0.004, -0.006).mul(L.mul(L)); // feathers lie back and droop slightly
-      return positionLocal.add(normalLocal.mul(L.mul(thick).mul(wetClump))).add(back).add(uWind.mul(wind));
+      const wind = mx_noise_float(positionLocal.mul(9).add(time.mul(vec3(1.3, 0.4, 0.9)))).mul(0.002).mul(L.mul(L));
+      const p = positionLocal.add(normalLocal.mul(L.mul(thick).mul(wetClump))).add(vec3(0, -0.003, -0.004).mul(L.mul(L))).add(uWind.mul(wind));
+      return this.rotateHead(p, headW);
     })();
     shell.colorNode = Fn(() => {
-      // Overlapping contour feathers in staggered rows, pointing toward the tail.
-      const rows = mix(float(90), float(160), smoothstep(0.6, 0.8, sp.x));
-      const cols = float(64);
+      // Overlapping contour feathers in staggered rows, tips pointing toward the tail.
+      const rows = float(opts.rows), cols = float(opts.cols);
       const row = floor(sp.x.mul(rows));
       const cu = sp.y.mul(cols).add(row.mul(0.5));
       const cell = vec2(fract(cu).sub(0.5), fract(sp.x.mul(rows)));
       const id = hash(floor(cu).add(row.mul(97.13)));
-      // feather shape: rounded tip toward the tail (cell.y small)
-      const shape = float(1).sub(length(vec2(cell.x.mul(2.0), cell.y.sub(0.35).mul(1.6))));
-      const strands = hash(floor(vec2(cell.x.mul(24), cell.y.mul(6)).add(id.mul(31))).dot(vec2(1, 57)));
-      const a = clamp(shape.mul(1.6).add(0.25), 0, 1).mul(strands.mul(0.6).add(0.55));
-      const pc = this.plumageColor(sp.x, sp.y);
-      // pale fringes on back feathers give the silvery scalloped look
+      const shape = float(1).sub(length(vec2(cell.x.mul(1.6), cell.y.sub(0.45).mul(1.25))));
+      // barbs: fine strands radiating from the feather's centre line; only fray the very edge
+      const barb = hash(floor(vec2(cell.x.mul(40).add(cell.y.mul(10).mul(cell.x.sign())), cell.y.mul(3)).add(id.mul(31))).dot(vec2(1, 57)));
+      const a = clamp(shape.mul(2.2).add(0.35), 0, 1).sub(barb.mul(0.25).mul(smoothstep(0.35, 0.0, shape)));
+      const pc = colorFn(sp.x, sp.y);
       const top = cos(sp.y.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5);
-      const fringe = smoothstep(0.0, 0.25, shape).oneMinus().mul(smoothstep(0.55, 0.85, top)).mul(smoothstep(0.62, 0.3, sp.x));
-      let c = mix(pc, color(PAL.backEdge), fringe.mul(0.7));
-      c = c.mul(id.mul(0.18).add(0.88));
-      // self shadowing: inner layers darker
-      c = c.mul(mix(float(0.45), float(1.05), L));
+      const fringe = smoothstep(0.05, 0.3, shape).oneMinus().mul(smoothstep(0.5, 0.85, top)).mul(smoothstep(0.64, 0.4, sp.x));
+      let c = mix(pc, color(PAL.backEdge), fringe.mul(0.75));
+      c = c.mul(id.mul(0.16).add(0.9)).mul(smoothstep(-0.05, 0.25, shape).mul(0.25).add(0.75));
+      c = c.mul(mix(float(0.45), float(1.0), L));
       c = c.mul(mix(float(1), float(0.55), uWetness));
       return vec4(c, step(L, a));
     })();
@@ -194,41 +203,84 @@ export class Pelican {
     const I = new Matrix4();
     for (let i = 0; i < N; i++) shells.setMatrixAt(i, I);
     shells.frustumCulled = false;
+    if (dbg === 'base') shells.visible = false;
+    if (dbg === 'red') { shell.colorNode = vec4(0.2, 0, 0, 1); shell.opacityNode = float(1); }
     this.root.add(shells);
   }
-  private bodyGeo!: BufferGeometry;
+
+  private buildBody() {
+    // Resting brown pelican, side profile: long low body, deep chest, neck in an S on the shoulders.
+    this.spine = new CatmullRomCurve3([
+      new Vector3(0, 0.12, -0.5), new Vector3(0, 0.125, -0.38), new Vector3(0, 0.115, -0.18), new Vector3(0, 0.105, 0.02),
+      new Vector3(0, 0.13, 0.17), new Vector3(0, 0.21, 0.245), new Vector3(0, 0.33, 0.25), new Vector3(0, 0.43, 0.205),
+      new Vector3(0, 0.475, 0.15),
+    ], false, 'centripetal');
+    const key: Array<[number, number, number, number]> = [
+      // s, half-width, half-height, vertical offset
+      [0.0, 0.02, 0.016, 0], [0.07, 0.055, 0.03, 0], [0.18, 0.105, 0.075, -0.01], [0.32, 0.138, 0.115, -0.03],
+      [0.46, 0.145, 0.13, -0.035], [0.56, 0.125, 0.125, -0.02], [0.64, 0.085, 0.09, -0.005], [0.72, 0.062, 0.064, 0],
+      [0.84, 0.056, 0.058, 0], [0.93, 0.058, 0.062, 0], [1.0, 0.05, 0.055, 0],
+    ];
+    this.prof = (s: number) => {
+      let k = 0;
+      while (k < key.length - 2 && key[k + 1][0] < s) k++;
+      const [s0, w0, h0, d0] = key[k], [s1, w1, h1, d1] = key[k + 1];
+      const t = MathUtils.smoothstep(s, s0, s1);
+      return { w: MathUtils.lerp(w0, w1, t), h: MathUtils.lerp(h0, h1, t), dy: MathUtils.lerp(d0, d1, t) };
+    };
+    const g = loft(this.spine, this.prof, 96, 44);
+    this.featherCoat(g, (a, b) => this.plumageColor(a, b), { thick: 0.012, rows: 70, cols: 40, headW: (sx) => smoothstep(0.86, 0.98, sx) });
+
+    // Head: a short loft along the skull, tilted down so the bill rests on the neck.
+    const head = new CatmullRomCurve3([
+      new Vector3(0, 0.5, 0.1), new Vector3(0, 0.515, 0.145), new Vector3(0, 0.5, 0.195), new Vector3(0, 0.477, 0.232),
+    ], false, 'centripetal');
+    const hg = loft(head, (s) => ({
+      w: (0.043 * Math.sin(Math.min(1, s * 2.2) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 2.5) * 0.5),
+      h: (0.047 * Math.sin(Math.min(1, s * 2.4) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 1.8) * 0.6),
+      dy: s * 0.004,
+    }), 40, 36);
+    this.featherCoat(hg, (a, b) => this.headColor(a, b), { thick: 0.006, rows: 40, cols: 30, headW: () => float(1) });
+  }
+
+  /** Point on the body surface (CPU mirror of the loft), for placing folded wing feathers. */
+  surface(s: number, theta: number, side: number) {
+    const P = this.spine.getPointAt(s);
+    const T = this.spine.getTangentAt(s).normalize();
+    const sideV = new Vector3().crossVectors(T, new Vector3(0, 1, 0)).normalize();
+    const vert = new Vector3().crossVectors(sideV, T).normalize();
+    const { w, h, dy = 0 } = this.prof(s);
+    const c = Math.cos(theta), sn = Math.sin(theta);
+    const p = P.clone().addScaledVector(sideV, -c * w).addScaledVector(vert, sn * h + dy);
+    const n = sideV.clone().multiplyScalar(-c / w).addScaledVector(vert, sn / h).normalize();
+    if (side < 0) { p.x = -p.x; n.x = -n.x; }
+    const back = T.clone().negate();
+    back.addScaledVector(n, -back.dot(n)).normalize();
+    const up = vert.clone(); if (side < 0) up.x = -up.x;
+    up.addScaledVector(n, -up.dot(n)).normalize();
+    return { p, n, back, up };
+  }
 
   private buildHead() {
     const H = this.head;
-    H.position.set(0, 0.52, 0.12);
+    H.position.copy(this.headPivot);
     this.root.add(H);
-    // skull: slightly elongated, flat crown
-    const skullG = new SphereGeometry(1, 32, 24);
-    skullG.scale(0.052, 0.058, 0.085);
-    const skullM = new MeshPhysicalNodeMaterial({ roughness: 0.8, sheen: 0.7, sheenRoughness: 0.4 });
-    skullM.colorNode = mix(color(PAL.head), color(PAL.crown), smoothstep(0.02, 0.05, positionLocal.y)).mul(mix(float(1), float(0.7), uWetness));
-    skullM.sheenColorNode = vec3(0.6, 0.58, 0.5);
-    const skull = new Mesh(skullG, skullM);
-    skull.position.set(0, 0.0, 0.02);
-    H.add(skull);
-    // short crest feathers at the back of the crown
     // eyes: pale iris, black pupil, wet clearcoat, bare skin ring
     const eyeM = new MeshPhysicalNodeMaterial({ roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.02 });
     eyeM.colorNode = Fn(() => {
-      const d = length(uv().sub(vec2(0.5, 0.5)).mul(vec2(2, 1)));
-      const pupil = smoothstep(0.07, 0.09, abs(uv().y.sub(0.5)).mul(2).max(abs(uv().x.sub(0.25)).mul(1.0)));
-      const ring = smoothstep(0.0, 0.02, abs(uv().x.sub(0.25)).sub(0.12).max(0));
-      return mix(vec3(0.02), mix(vec3(0.78, 0.84, 0.86), color(PAL.skin), ring), pupil);
+      const d = length(uv().sub(vec2(0.25, 0.5)).mul(vec2(4, 2)));
+      const pupil = smoothstep(0.16, 0.2, d);
+      const ring = smoothstep(0.45, 0.5, d);
+      return mix(vec3(0.015), mix(vec3(0.8, 0.86, 0.88), color(PAL.skin), ring), pupil);
     })();
     for (const side of [-1, 1]) {
-      const eye = new Mesh(new SphereGeometry(0.0095, 20, 14), eyeM);
-      eye.position.set(side * 0.043, 0.006, 0.05);
-      eye.rotation.y = side * Math.PI / 2;
+      const eye = new Mesh(new SphereGeometry(0.0085, 20, 14), eyeM);
+      eye.position.set(side * 0.04, 0.035, 0.02);
+      eye.rotation.y = side > 0 ? 0 : Math.PI;
       H.add(eye);
-      // bare skin patch around the eye
-      const patch = new Mesh(new SphereGeometry(0.016, 16, 10), new MeshStandardNodeMaterial({ color: PAL.skin, roughness: 0.55 }));
-      patch.scale.set(0.5, 0.85, 1.2);
-      patch.position.set(side * 0.038, 0.004, 0.055);
+      const patch = new Mesh(new SphereGeometry(0.014, 16, 10), new MeshStandardNodeMaterial({ color: PAL.skin, roughness: 0.55 }));
+      patch.scale.set(0.45, 0.8, 1.3);
+      patch.position.set(side * 0.037, 0.033, 0.026);
       H.add(patch);
     }
     this.buildBill(H);
@@ -237,8 +289,8 @@ export class Pelican {
   private buildBill(H: Group) {
     // Bill points forward and down, resting along the front of the neck.
     const L = 0.33;
-    const dir = new Vector3(0, -0.55, 1).normalize();
-    const base = new Vector3(0, -0.012, 0.085);
+    const dir = new Vector3(0, -0.72, 0.69).normalize();
+    const base = new Vector3(0, 0.008, 0.058);
     const tip = base.clone().addScaledVector(dir, L);
     // upper mandible
     const upCurve = new CatmullRomCurve3([base, base.clone().lerp(tip, 0.5).add(new Vector3(0, 0.006, 0)), tip.clone().add(new Vector3(0, 0.004, 0))]);
@@ -326,38 +378,38 @@ export class Pelican {
       // primaries P1..P10 along the hand (P10 outermost)
       for (let i = 0; i < 10; i++) {
         const t = i / 9;
-        F.push({ wing, kind: 0, seg: 2, t: 0.1 + t * 0.85, fan: 0.25 + t * 1.15, len: 0.27 + t * 0.12 - (i === 9 ? 0.04 : 0), width: 0.075, layer: 1 + i * 0.05, tint: PAL.primary, tintEdge: PAL.primary, bend: -0.06, fold: 30 + i });
+        F.push({ wing, kind: 0, seg: 2, t: 0.1 + t * 0.85, fan: 0.25 + t * 1.15, len: 0.34 + t * 0.14 - (i === 9 ? 0.05 : 0), width: 0.08, layer: 1 + i * 0.05, tint: PAL.primary, tintEdge: PAL.primary, bend: -0.06, fold: 30 + i, fs: 0.5 - i * 0.008, ft: 0.95 + i * 0.025, tilt: 0.1 + i * 0.012 });
       }
       // secondaries along the forearm, tertials on the humerus
       for (let i = 0; i < 16; i++) {
         const t = i / 15;
-        F.push({ wing, kind: 1, seg: 1, t: 1 - t * 0.95, fan: 0.12 - t * 0.12, len: 0.25 - t * 0.02, width: 0.085, layer: 1.6 - i * 0.02, tint: PAL.secondary, tintEdge: PAL.covert, bend: -0.03, fold: 10 + i });
+        F.push({ wing, kind: 1, seg: 1, t: 1 - t * 0.95, fan: 0.12 - t * 0.12, len: 0.25 - t * 0.02, width: 0.085, layer: 1.6 - i * 0.02, tint: PAL.secondary, tintEdge: PAL.covert, bend: -0.03, fold: 10 + i, fs: 0.6 - i * 0.012, ft: 0.35 + i * 0.03, tilt: 0.0 });
       }
       for (let i = 0; i < 7; i++) {
         const t = i / 6;
-        F.push({ wing, kind: 1, seg: 0, t: 1 - t * 0.85, fan: -0.05 - t * 0.35, len: 0.21 - t * 0.04, width: 0.085, layer: 1.9 - i * 0.02, tint: PAL.back, tintEdge: PAL.covertEdge, bend: -0.02, fold: i });
+        F.push({ wing, kind: 1, seg: 0, t: 1 - t * 0.85, fan: -0.05 - t * 0.35, len: 0.21 - t * 0.04, width: 0.085, layer: 1.9 - i * 0.02, tint: PAL.back, tintEdge: PAL.covertEdge, bend: -0.02, fold: i, fs: 0.6 - i * 0.012, ft: 1.2 + i * 0.02, tilt: 0.05 });
       }
       // greater coverts over the secondaries and primary coverts on the hand
       for (let i = 0; i < 16; i++) {
         const t = i / 15;
-        F.push({ wing, kind: 2, seg: 1, t: 1 - t * 0.95, fan: 0.1 - t * 0.1, len: 0.12, width: 0.06, layer: 3, tint: PAL.covert, tintEdge: PAL.covertEdge, bend: -0.01, fold: 50 + i });
+        F.push({ wing, kind: 2, seg: 1, t: 1 - t * 0.95, fan: 0.1 - t * 0.1, len: 0.12, width: 0.06, layer: 3, tint: PAL.covert, tintEdge: PAL.covertEdge, bend: -0.01, fold: 50 + i, fs: 0.62 - i * 0.011, ft: 0.4 + i * 0.03, tilt: 0.0 });
       }
       for (let i = 0; i < 8; i++) {
         const t = i / 7;
-        F.push({ wing, kind: 2, seg: 2, t: 0.05 + t * 0.7, fan: 0.35 + t * 0.9, len: 0.13, width: 0.055, layer: 3, tint: PAL.secondary, tintEdge: PAL.covert, bend: -0.01, fold: 70 + i });
+        F.push({ wing, kind: 2, seg: 2, t: 0.05 + t * 0.7, fan: 0.35 + t * 0.9, len: 0.13, width: 0.055, layer: 3, tint: PAL.secondary, tintEdge: PAL.covert, bend: -0.01, fold: 70 + i, fs: 0.56 - i * 0.008, ft: 0.95 + i * 0.03, tilt: 0.08 });
       }
       // median and lesser coverts: rows of short feathers covering the leading edge
       for (let row = 0; row < 3; row++) for (let i = 0; i < 18; i++) {
         const t = i / 17;
         const seg = (t < 0.4 ? 0 : 1) as 0 | 1;
         const tt = seg === 0 ? t / 0.4 : (t - 0.4) / 0.6;
-        F.push({ wing, kind: 2, seg, t: tt, fan: 0.05, len: 0.08 - row * 0.015, width: 0.05, layer: 4 + row, tint: PAL.covert, tintEdge: PAL.covertEdge, bend: 0.0, fold: 90 + row * 20 + i });
+        F.push({ wing, kind: 2, seg, t: tt, fan: 0.05, len: 0.08 - row * 0.015, width: 0.05, layer: 4 + row, tint: PAL.covert, tintEdge: PAL.covertEdge, bend: 0.0, fold: 90 + row * 20 + i, fs: 0.64 - row * 0.012 - t * 0.06, ft: 0.35 + t * 0.9, tilt: 0.0 });
       }
     }
     // tail: 12 rectrices
     for (let i = 0; i < 12; i++) {
       const t = i / 11;
-      F.push({ wing: 0, kind: 3, seg: 0, t, fan: (t - 0.5) * 0.9, len: 0.15 - Math.abs(t - 0.5) * 0.03, width: 0.05, layer: 1 + Math.abs(t - 0.5), tint: PAL.tail, tintEdge: PAL.back, bend: -0.02, fold: 0 });
+      F.push({ wing: 0, kind: 3, seg: 0, t, fan: (t - 0.5) * 0.9, len: 0.15 - Math.abs(t - 0.5) * 0.03, width: 0.05, layer: 1 + Math.abs(t - 0.5), tint: PAL.tail, tintEdge: PAL.back, bend: -0.02, fold: 0, fs: 0, ft: 0, tilt: 0 });
     }
     this.feathers = F;
 
@@ -389,7 +441,7 @@ export class Pelican {
       const flutter = sin(time.mul(17).add(float(instanceIndex).mul(1.7))).mul(0.015).mul(z.mul(z)).mul(length(uWind).mul(0.6).add(0.3));
       return positionLocal.add(vec3(0, bend.mul(z.mul(z)).mul(6).add(camber.mul(z)).add(flutter), 0));
     })();
-    const auv = vec2(uv().x.add(kind).div(ATLAS_COLS), uv().y);
+    const auv = vec2(uv().x.add(kind).div(ATLAS_COLS), float(1).sub(uv().y)); // card z runs base->tip
     const tex = texture(atlas, auv);
     m.colorNode = Fn(() => {
       const lum = tex.r;
@@ -450,7 +502,7 @@ export class Pelican {
         const spread = MathUtils.lerp(1, 0.35, fold);
         Z.set(Math.sin(f.fan * spread), 0.12, -Math.cos(f.fan * spread)).normalize();
         Y.set(0, 1, 0.12).normalize();
-        P.set((f.t - 0.5) * 0.06, 0.08 + f.layer * 0.002, -0.47);
+        P.set((f.t - 0.5) * 0.06, 0.125 + f.layer * 0.002, -0.46);
       } else {
         const c = chains[f.wing];
         const a = c.pts[f.seg], b = c.pts[f.seg + 1];
@@ -460,13 +512,17 @@ export class Pelican {
         // backward direction in the wing plane
         const back = new Vector3().crossVectors(side > 0 ? c.up : d, side > 0 ? d : c.up).normalize();
         const spreadDir = back.clone().multiplyScalar(Math.cos(f.fan)).addScaledVector(d, Math.sin(f.fan)).normalize();
-        // folded: feathers lie along the body side pointing back, stacked
-        const foldDir = new Vector3(side * 0.06, 0.04 + f.layer * 0.005, -1).normalize();
-        Z.copy(spreadDir).lerp(foldDir, fold).normalize();
-        const foldUp = new Vector3(side * 0.9, 0.45, 0).normalize();
-        Y.copy(c.up).lerp(foldUp, fold).normalize();
-        P.addScaledVector(Y, f.layer * 0.004 + 0.005);
-        if (fold > 0.5) P.addScaledVector(new Vector3(side, 0.3, 0).normalize(), (f.layer * 0.003) * fold);
+        // folded: each feather lies on the body side at its own spot, pointing back, stacked by layer
+        const fp = this.foldCache[i] ??= (() => {
+          const S = this.surface(f.fs, f.ft, side);
+          const dir = S.back.clone().addScaledVector(S.up, f.tilt).normalize();
+          const pos = S.p.clone().addScaledVector(S.n, 0.02 + f.layer * 0.0035);
+          return { pos, dir, up: S.n.clone() };
+        })();
+        Z.copy(spreadDir).lerp(fp.dir, fold).normalize();
+        Y.copy(c.up).lerp(fp.up, fold).normalize();
+        P.addScaledVector(c.up, (f.layer * 0.004 + 0.005) * (1 - fold));
+        P.lerp(fp.pos, fold);
       }
       X.crossVectors(Y, Z).normalize();
       Y.crossVectors(Z, X).normalize();
@@ -498,6 +554,7 @@ export class Pelican {
       }
       pos.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
+      mesh.visible = fold < 0.6;
     }
   }
 
@@ -524,7 +581,11 @@ export class Pelican {
 
   apply() {
     const p = this.pose;
-    this.head.rotation.set(p.headPitch - p.pouch * 0.5, p.headYaw, 0);
+    const pitch = p.headPitch - p.pouch * 0.5;
+    this.head.rotation.order = 'YXZ';
+    this.head.rotation.set(pitch, p.headYaw, 0);
+    this.uHeadYaw.value = p.headYaw;
+    this.uHeadPitch.value = pitch;
     this.uPouch.value = p.pouch;
     this.root.scale.set(1 + p.breathe * 0.006, 1 + p.breathe * 0.01, 1);
     this.updateFeathers();

@@ -110,7 +110,7 @@ export class Pipeline {
         const c = base.rgb;
         // grain is stronger in midtones, like film
         const lum = c.dot(vec3(0.299, 0.587, 0.114));
-        const amt = float(0.045).mul(smoothstep(0.0, 0.35, lum).mul(smoothstep(1.0, 0.5, lum)).add(0.25));
+        const amt = float(0.022).mul(smoothstep(0.0, 0.35, lum).mul(smoothstep(1.0, 0.5, lum)).add(0.25));
         return vec4(clamp(c.add(n.mul(amt)), 0, 1), 1);
       })();
     }

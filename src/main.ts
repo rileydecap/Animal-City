@@ -2,7 +2,7 @@
 // Boots the renderer, bakes materials behind a loading screen, builds the
 // harbour block and the pelican, and runs a photo-mode camera with time of
 // day, weather and quality controls.
-import { WebGPURenderer, PerspectiveCamera, Scene, AgXToneMapping, Vector3, Timer, MathUtils } from 'three/webgpu';
+import { WebGPURenderer, PerspectiveCamera, Scene, AgXToneMapping, ACESFilmicToneMapping, Vector3, Timer, MathUtils } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { env, Weather } from './core/environment';
 import { PRESETS, ORDER, autoPreset, loadQualitySetting, saveQualitySetting, PresetName, QualitySetting, Preset } from './core/quality';
@@ -27,9 +27,9 @@ async function boot() {
   const renderer = new WebGPURenderer({ canvas, antialias: false, forceWebGL: params.has('webgl') });
   await renderer.init();
   const isWebGPU = !!(renderer.backend as any).isWebGPUBackend;
-  renderer.toneMapping = AgXToneMapping;
+  renderer.toneMapping = params.get('tm') === 'agx' ? AgXToneMapping : ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !params.has('noshadow');
 
   const qSetting: QualitySetting = (params.get('q') as QualitySetting) || loadQualitySetting();
   let preset: Preset = PRESETS[qSetting === 'auto' ? autoPreset(isWebGPU) : (qSetting as PresetName)];
@@ -75,6 +75,11 @@ async function boot() {
     pier: { pos: new Vector3(-3.2, 3.4, -8), target: new Vector3(14, 1.5, -2) },
     close: { pos: focus.clone().add(new Vector3(0.75, 0.12, -0.7)), target: focus.clone().add(new Vector3(0, 0.1, 0)) },
   };
+  const rel = (x: number, y: number, z: number) => pelican.root.localToWorld(new Vector3(x, y, z));
+  pelican.root.updateMatrixWorld(true);
+  shots.side = { pos: rel(1.5, 0.4, 0.1), target: rel(0, 0.28, 0) };
+  shots.front = { pos: rel(0.7, 0.45, 1.3), target: rel(0, 0.3, 0.05) };
+  shots.back = { pos: rel(-0.9, 0.75, -1.1), target: rel(0, 0.25, 0) };
   const useShot = (name: string) => {
     const s = shots[name] ?? shots.hero;
     camera.position.copy(s.pos);
@@ -148,7 +153,7 @@ async function boot() {
     pelican.updateIdle(dt);
 
     // Exposure: open up at night and in heavy fog, like a camera would.
-    const targetExp = MathUtils.lerp(2.4, 0.9, env.daylight) * (1 + env.fog * 0.1);
+    const targetExp = MathUtils.lerp(2.4, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * (1 - Math.exp(-dt * 2));
     pipeline.setBloom(MathUtils.lerp(0.55, 0.16, env.daylight), MathUtils.lerp(0.55, 0.9, env.daylight));
     // Shallow depth of field on the pelican when close (wildlife lens look).

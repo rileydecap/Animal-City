@@ -7,7 +7,7 @@ import {
   SphereGeometry, MeshStandardNodeMaterial, MeshBasicNodeMaterial, BoxGeometry, PlaneGeometry, DoubleSide, CanvasTexture,
   SRGBColorSpace, ConeGeometry, TorusGeometry, BufferGeometry, Float32BufferAttribute,
 } from 'three/webgpu';
-import { float, vec3, mix, uniform, hash, positionWorld, floor, smoothstep, texture, uv, color, attribute, instanceIndex, time, sin } from 'three/tsl';
+import { float, vec3, mix, uniform, hash, positionWorld, floor, smoothstep, texture, uv, color, attribute, instanceIndex, time, sin, length, atan, abs, mx_noise_float } from 'three/tsl';
 import { makePBR, Tex } from '../render/materials';
 import { box, piling, placed, merge, ropeCurvePoints, hull, worldUV } from './geo';
 import { mulberry32, PNoise } from '../render/texgen';
@@ -38,7 +38,7 @@ export class Harbor {
     this.buildProps();
     this.buildLamps();
     this.buildSkyline();
-    this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = o.castShadow ?? true; } });
+    this.root.traverse((o: any) => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
   private mat(name: string, maps: any, opts: any = {}) { return makePBR(maps, opts); }
@@ -76,7 +76,7 @@ export class Harbor {
       const H = 8;
       const g = piling(radius, H, 100 + v);
       g.translate(0, H / 2, 0);
-      const inst = new InstancedMesh(g, mat, list.length);
+      const inst = new InstancedMesh(g, [mat, this.endGrain(), this.endGrain()], list.length);
       const o = new Object3D();
       list.forEach(([x, z, top, seed], i) => {
         o.position.set(x, top - H, z);
@@ -88,6 +88,23 @@ export class Harbor {
       inst.castShadow = inst.receiveShadow = true;
       this.root.add(inst);
     }
+  }
+
+  private endGrainMat: any = null;
+  /** Sawn top of a piling: growth rings, radial cracks, weathered grey. */
+  endGrain() {
+    if (this.endGrainMat) return this.endGrainMat;
+    const m = new MeshStandardNodeMaterial({ roughness: 0.85 });
+    const p = uv().sub(0.5);
+    const r = length(p);
+    const ang = atan(p.y, p.x);
+    const rings = sin(r.mul(140).add(mx_noise_float(p.mul(6)).mul(3))).mul(0.5).add(0.5);
+    const crack = smoothstep(0.035, 0.0, abs(sin(ang.mul(3).add(mx_noise_float(p.mul(4)).mul(2))))).mul(smoothstep(0.05, 0.4, r));
+    const base = mix(vec3(0.16, 0.14, 0.12), vec3(0.3, 0.28, 0.25), rings.mul(0.5).add(mx_noise_float(p.mul(20)).mul(0.25)));
+    m.colorNode = base.mul(float(1).sub(crack.mul(0.7))).mul(float(1).sub(uWetness.mul(0.4)));
+    m.roughnessNode = mix(float(0.85), float(0.25), uWetness);
+    this.endGrainMat = m;
+    return m;
   }
 
   private buildMainPier() {
@@ -541,7 +558,7 @@ export class Harbor {
       const m = new MeshStandardNodeMaterial({ roughness: 1, side: DoubleSide });
       m.colorNode = vec3(...L.col).mul(mix(float(0.75), float(1.1), hash(floor(positionWorld.x.mul(0.08)))));
       const mesh = new Mesh(g, m);
-      mesh.castShadow = false; mesh.receiveShadow = false;
+      mesh.userData.noShadow = true;
       this.root.add(mesh);
     }
     // waterfront town on the near ridge
@@ -554,10 +571,10 @@ export class Harbor {
       blocks.push(placed(new BoxGeometry(w, h, d), [x, h / 2 - 0.5, z]));
       if (h < 14) roofs.push(placed(new ConeGeometry(Math.max(w, d) * 0.62, 3, 4, 1), [x, h + 1.0, z], [0, Math.PI / 4, 0], [w / Math.max(w, d), 1, d / Math.max(w, d)]));
     }
-    this.root.add(new Mesh(merge(blocks), this.windowMaterialFar()));
+    const town = new Mesh(merge(blocks), this.windowMaterialFar()); town.userData.noShadow = true; this.root.add(town);
     const rm = new MeshStandardNodeMaterial({ roughness: 0.9 });
     rm.colorNode = mix(vec3(0.16, 0.08, 0.06), vec3(0.12, 0.12, 0.13), hash(floor(positionWorld.x.mul(0.1))));
-    this.root.add(new Mesh(merge(roofs), rm));
+    const rf = new Mesh(merge(roofs), rm); rf.userData.noShadow = true; this.root.add(rf);
   }
 
   windowMaterialFar() {

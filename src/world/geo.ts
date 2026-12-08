@@ -29,14 +29,16 @@ export function piling(radius: number, height: number, seed: number, radial = 14
   const p = g.attributes.position, uv = g.attributes.uv;
   const bumps = Array.from({ length: 6 }, () => [r() * Math.PI * 2, r() * 0.12, 1 + Math.floor(r() * 3)]);
   const lean = [(r() - 0.5) * 0.04, (r() - 0.5) * 0.04];
+  const sideVerts = (radial + 1) * (rings + 1);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const a = Math.atan2(z, x);
+    const isSide = i < sideVerts;
     let k = 1;
     for (const [ph, amp, f] of bumps) k += amp * 0.2 * Math.sin(a * f + ph + y * 0.6);
     const t = (y + height / 2) / height;
     p.setXYZ(i, x * k + lean[0] * t * height, y, z * k + lean[1] * t * height);
-    uv.setXY(i, uv.getX(i) * 1.2, (y + height / 2) * 0.5);
+    if (isSide) uv.setXY(i, uv.getX(i) * 1.2, (y + height / 2) * 0.5);
   }
   g.computeVertexNormals();
   return g;
