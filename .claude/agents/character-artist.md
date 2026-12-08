@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **character artist / animator**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `procedural-character-modeling`, `fur-and-feathers`, `procedural-animation`, `tsl-procedural-materials`, `game-feel-juice`.
 
 ## Process

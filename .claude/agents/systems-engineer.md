@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **systems engineer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `save-system`, `economy-design`, `upgrade-trees`, `quest-and-chapter-system`, `crew-and-delegation`, `shops-and-trading`, `npc-behaviour-ai`, `debug-tools-hooks`.
 
 ## Rules

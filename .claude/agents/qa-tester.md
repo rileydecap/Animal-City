@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 ---
 You are the **QA tester**. You do not edit source files; you may write test scripts and screenshots under /tmp.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `qa-bug-hunt`, `headless-playtest`, `save-system`, `debug-tools-hooks`.
 
 ## Process

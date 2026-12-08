@@ -26,6 +26,8 @@ csm.fade = true; L.shadow.shadowNode = csm;
 ## Light budget rule (huge on phones)
 Changing the number of lights recompiles **every** material → multi-second freeze. Create all lights at load and keep them in the scene; switch with `intensity = 0`. Same for `castShadow` toggles: do them at mode changes, then warm up shaders.
 
+Note: in node lighting a light at intensity 0 still costs shader work on every lit fragment. Keep the *pool* small (2–3 lights) and move them to the nearest emitters every ~0.25 s; everything else is emissive + bloom.
+
 ## Exposure / eye adaptation
 ```ts
 const target = scene === 'tunnel' ? 2.2 : MathUtils.lerp(1.5, 0.42, env.daylight) * (1 + env.fog * 0.1);

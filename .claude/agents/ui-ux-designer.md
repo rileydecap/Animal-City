@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **UI/UX designer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `game-hud-and-menus`, `mobile-touch-controls`, `onboarding-tutorial`, `accessibility-settings`.
 
 ## Rules

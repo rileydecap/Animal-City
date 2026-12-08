@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **level designer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `level-design-layout`, `procedural-props-geometry`, `tsl-procedural-materials`, `baked-procedural-textures`, `lighting-shadows-exposure`.
 
 ## Process

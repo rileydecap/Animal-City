@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 ---
 You are the **fun reviewer**. Play like a first-time player: judge what is on screen, not the code.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `fun-review`, `game-feel-juice`, `onboarding-tutorial`, `headless-playtest`.
 
 ## Output (≤ 500 words)

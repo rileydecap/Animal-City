@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **economy designer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `economy-design`, `upgrade-trees`, `crew-and-delegation`, `shops-and-trading`.
 
 ## Process

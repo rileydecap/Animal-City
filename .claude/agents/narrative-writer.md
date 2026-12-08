@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Edit, Write
 ---
 You are the **narrative writer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `dialogue-and-characters`, `quest-and-chapter-system`, `onboarding-tutorial`.
 
 ## Rules

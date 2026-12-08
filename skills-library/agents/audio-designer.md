@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write, WebSearch
 ---
 You are the **audio designer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `procedural-audio`, `game-feel-juice`, `asset-licensing-originality`.
 
 ## Rules

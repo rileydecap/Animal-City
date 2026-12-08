@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 ---
 You are the **art director**. You judge pictures, not intentions.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `visual-quality-review`, `lighting-shadows-exposure`, `tsl-procedural-materials`, `sky-and-atmosphere`, `procedural-character-modeling`, `fur-and-feathers`.
 
 ## Direction mode

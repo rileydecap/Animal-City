@@ -65,5 +65,9 @@ Ticket: <paste card>. Skills to use: <list> (in .claude/skills or skills-library
 Finish with a <handoff note | review report> in the template format, under <N> words.
 ```
 
+## Environment notes
+- If worktree isolation is denied, run code-writing builders one at a time on the working branch, or give parallel builders disjoint folders.
+- If custom agent types are not registered in the session yet, dispatch a general-purpose agent with "You are the <role>: read .claude/agents/<role>.md and follow it".
+
 ## Install into a project
 `bash skills-library/install.sh` copies the skills to `.claude/skills/` and the agents to `.claude/agents/` (or pass `--user` for `~/.claude/`). Project-specific skills stay alongside.

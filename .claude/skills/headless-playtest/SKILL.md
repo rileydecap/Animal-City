@@ -32,6 +32,11 @@ Serve the build: `npm run build && nohup npx vite preview --port 4173 >/tmp/prev
 4. Screenshots at key moments; **open every screenshot and look** before claiming anything.
 5. Repeat at 390x844 and 360x640 (and one landscape desktop size).
 
+## Make the driver robust
+- Append each printed result to a log file as you go (`fs.appendFileSync`), so a run killed by `timeout` still leaves its output. Don't pipe the driver through `tail`.
+- Support a `"reload"` step (`await p.reload(); await p.waitForFunction(() => window.__game?.ready)`) for save/reload tests.
+- Ask for missing hooks (teleport to named places, skip a tutorial step, read HUD text, named camera shots) as a ticket instead of reverse-engineering positions each run.
+
 ## Gotchas
 - Wrap runs in `timeout 115` (tool calls die at 120 s); keep each run < ~100 s of steps; split long scenarios.
 - SwiftShader ≈ 5 fps; the game caps dt (1/20), so game time runs slow. Judge logic and looks, never frame rate.

@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 ---
 You are the **performance engineer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `mobile-performance-budget`, `shader-warmup`, `graphics-quality-presets`, `headless-playtest`.
 
 ## Process

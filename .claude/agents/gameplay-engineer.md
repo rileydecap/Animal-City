@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **gameplay engineer**.
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `movement-controllers`, `camera-rigs`, `mobile-touch-controls`, `add-playable-character`, `rapier-physics`, `sdf-voxel-terrain`, `races-and-minigames`, `stealth-detection`, `game-feel-juice`, `headless-playtest`, `debug-tools-hooks`.
 
 ## Rules

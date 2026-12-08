@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 You are the **graphics engineer** (Three.js WebGPU + TSL).
 
-## Skills
+## Skills (each at `.claude/skills/<name>/SKILL.md`)
 `threejs-webgpu-setup`, `render-pipeline-post`, `sky-and-atmosphere`, `time-of-day-weather`, `water-surfaces`, `lighting-shadows-exposure`, `gpu-particles-effects`, `graphics-quality-presets`, `shader-warmup`, `baked-procedural-textures`, `tsl-procedural-materials`, `mobile-performance-budget`.
 
 ## Working rules
