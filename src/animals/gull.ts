@@ -81,6 +81,28 @@ export class Gull {
       brow.rotation.z = s * 0.4;
       this.head.add(brow);
     }
+    // Captain Gristle's battered cap: navy crown, cracked black peak, tarnished badge, worn at a tilt
+    const capM = new MeshStandardNodeMaterial({ roughness: 0.85 });
+    capM.colorNode = vec3(0.025, 0.035, 0.07).add(mx_noise_float(positionLocal.mul(150)).mul(0.012));
+    const crown = new Mesh(new CylinderGeometry(0.052, 0.046, 0.032, 20), capM);
+    crown.position.set(0, 0.05, -0.004);
+    const top = new Mesh(new CylinderGeometry(0.058, 0.053, 0.012, 20), capM);
+    top.position.set(0, 0.07, -0.006);
+    const peak = new Mesh(new CylinderGeometry(0.04, 0.04, 0.005, 16, 1, false, -Math.PI / 2, Math.PI), new MeshStandardNodeMaterial({ color: 0x080808, roughness: 0.25 }));
+    peak.position.set(0, 0.038, 0.035);
+    peak.rotation.x = 0.25;
+    const badge = new Mesh(new SphereGeometry(0.008, 10, 8), new MeshStandardNodeMaterial({ color: 0x9c7c34, roughness: 0.4, metalness: 1 }));
+    badge.scale.set(1, 1, 0.4);
+    badge.position.set(0, 0.052, 0.046);
+    const cap = new Group();
+    cap.add(crown, top, peak, badge);
+    cap.rotation.set(-0.12, 0, 0.18);
+    this.head.add(cap);
+    // an old scar through the right brow
+    const scar = new Mesh(new CylinderGeometry(0.0016, 0.0016, 0.03, 4), new MeshStandardNodeMaterial({ color: 0x8a6a62, roughness: 0.6 }));
+    scar.position.set(0.05, 0.026, 0.028);
+    scar.rotation.set(0, 0, 0.5);
+    this.head.add(scar);
     // tail: short white fan
     const tm = new MeshStandardNodeMaterial({ roughness: 0.75, side: DoubleSide });
     tm.colorNode = vec3(0.93, 0.93, 0.91);

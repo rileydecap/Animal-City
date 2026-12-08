@@ -6,7 +6,7 @@
 import {
   Group, Mesh, Vector3, Matrix4, BoxGeometry, PlaneGeometry, CylinderGeometry, SphereGeometry, ConeGeometry, LatheGeometry,
   IcosahedronGeometry, TorusGeometry, Vector2, CanvasTexture, SRGBColorSpace, MeshStandardNodeMaterial, MeshBasicNodeMaterial, DoubleSide,
-  BufferGeometry, PointLight, AdditiveBlending, InstancedMesh, Euler,
+  BufferGeometry, PointLight, AdditiveBlending, InstancedMesh, Euler, CatmullRomCurve3, TubeGeometry,
 } from 'three/webgpu';
 import { texture, uv, vec3, float, mix, smoothstep, positionWorld, positionLocal, mx_noise_float, normalWorld, normalWorldGeometry, time, sin, floor, color, atan, fract } from 'three/tsl';
 import { makePBR, Tex } from '../render/materials';
@@ -52,6 +52,7 @@ export class OldTown {
     this.terrace();
     this.stalls();
     this.lamps();
+    this.furniture();
     this.flush();
     this.cityBeyond();
     this.root.traverse((o: any) => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
@@ -104,7 +105,7 @@ export class OldTown {
     }
     // the square: big pale granite flags laid inside a kerb
     const flags = makePBR(Tex.stone(), { repeat: [1, 1], tint: 0xd8d0c2, porosity: 0.3, puddles: true });
-    const sq = new Mesh(worldUV(new BoxGeometry(44, 0.1, 36), 0.32, new Vector3(SQUARE.x, G + 0.05, SQUARE.z)), flags);
+    const sq = new Mesh(worldUV(new BoxGeometry(44, 0.1, 36), 1.05, new Vector3(SQUARE.x, G + 0.05, SQUARE.z)), flags);
     sq.position.set(SQUARE.x, G + 0.05, SQUARE.z);
     sq.receiveShadow = true;
     this.root.add(sq);
@@ -383,10 +384,11 @@ export class OldTown {
     p.position.set(c.x, G + 0.45, c.z);
     this.root.add(p);
     // water: a dark, glassy surface that ripples a little
-    const wm = new MeshStandardNodeMaterial({ roughness: 0.04, metalness: 0 });
-    wm.colorNode = vec3(0.05, 0.09, 0.09);
+    const wm = new MeshStandardNodeMaterial({ roughness: 0.22, metalness: 0 });
+    wm.colorNode = vec3(0.02, 0.035, 0.035);
+    wm.envMapIntensity = 0.35;
     const rip = sin(positionWorld.x.mul(5).add(positionWorld.z.mul(3)).add(time.mul(2.4))).mul(0.5).add(sin(positionWorld.z.mul(6).sub(time.mul(3))).mul(0.5));
-    wm.normalNode = vec3(rip.mul(0.06), 1, rip.mul(0.04)).normalize();
+    void rip; // (a hand-made normal here was in the wrong space and lit the pool up like a mirror)
     const water = new Mesh(new CylinderGeometry(3.32, 3.32, 0.05, 48), wm);
     water.position.set(c.x, G + 0.66, c.z);
     water.userData.noShadow = true;
@@ -405,6 +407,19 @@ export class OldTown {
     sheet.userData.noShadow = true;
     sheet.renderOrder = 3;
     this.root.add(sheet);
+    // the jet: a column rising from the finial that breaks into spray over the upper bowl
+    const jetM = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: 0.1 });
+    jetM.colorNode = vec3(0.6, 0.66, 0.68);
+    jetM.opacityNode = sin(uv().y.mul(40).sub(time.mul(16))).mul(0.15).add(0.35).mul(smoothstep(1.0, 0.6, uv().y));
+    const jet = new Mesh(new CylinderGeometry(0.03, 0.06, 1.1, 10, 1, true), jetM);
+    jet.position.set(c.x, G + 0.45 + 3.55, c.z);
+    jet.userData.noShadow = true;
+    this.root.add(jet);
+    const spray = new Mesh(new SphereGeometry(0.45, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), jetM);
+    spray.scale.set(1, 0.7, 1);
+    spray.position.set(c.x, G + 0.45 + 3.9, c.z);
+    spray.userData.noShadow = true;
+    this.root.add(spray);
     this.solid('fountain', c.x - 3.85, G, c.z - 3.85, c.x + 3.85, G + 0.82, c.z + 3.85);
     this.harbor.places['fountain'] = new Vector3(c.x, G + 0.82, c.z + 3.55);
   }
@@ -415,10 +430,12 @@ export class OldTown {
     // alpha-cut leaf cards around darker inner masses, so they read as foliage, not blobs.
     const bark = new MeshStandardNodeMaterial({ roughness: 0.8 });
     const bn = mx_noise_float(positionWorld.mul(vec3(3, 1.2, 3))).mul(0.5).add(0.5);
-    bark.colorNode = mix(vec3(0.17, 0.16, 0.12), vec3(0.4, 0.38, 0.3), smoothstep(0.35, 0.65, bn)); // plane-tree camouflage bark
+    const bn2 = mx_noise_float(positionWorld.mul(vec3(7, 2.5, 7))).mul(0.5).add(0.5);
+    // plane-tree camouflage bark: olive-grey plates flaking to cream and khaki
+    bark.colorNode = mix(mix(vec3(0.045, 0.045, 0.033), vec3(0.11, 0.105, 0.075), smoothstep(0.3, 0.6, bn)), vec3(0.2, 0.19, 0.13), smoothstep(0.62, 0.7, bn2).mul(0.7));
     const inner = new MeshStandardNodeMaterial({ roughness: 0.9 });
     inner.colorNode = mix(vec3(0.03, 0.05, 0.015), vec3(0.07, 0.1, 0.03), mx_noise_float(positionWorld.mul(3)).mul(0.5).add(0.5));
-    const leafM = new MeshStandardNodeMaterial({ roughness: 0.6, side: DoubleSide });
+    const leafM = new MeshStandardNodeMaterial({ roughness: 0.85, side: DoubleSide });
     const lp = uv().sub(0.5);
     // a pointed lobed leaf in the card, cut out with alpha test
     const shape = lp.x.abs().mul(2.2).add(lp.y.add(0.1).mul(lp.y.add(0.1)).mul(2.6));
@@ -434,21 +451,27 @@ export class OldTown {
     for (const [x, z] of spots) {
       const r = this.rnd;
       const h = 5.2 + r() * 1.5;
-      trunks.push(placed(new CylinderGeometry(0.2, 0.3, h, 12), [x, G + h / 2, z], [(r() - 0.5) * 0.1, 0, (r() - 0.5) * 0.1]));
-      for (let i = 0; i < 4; i++) {
-        const a = r() * Math.PI * 2;
-        trunks.push(placed(new CylinderGeometry(0.06, 0.13, 2.8, 8), [x + Math.cos(a) * 0.8, G + h + 0.5, z + Math.sin(a) * 0.8], [Math.sin(a) * 0.65, 0, -Math.cos(a) * 0.65]));
+      const lean = new Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5);
+      const top = new Vector3(x, G + h, z).add(lean);
+      trunks.push(limb([new Vector3(x, G - 0.1, z), new Vector3(x + lean.x * 0.3, G + h * 0.45, z + lean.z * 0.3), top], 0.3, 0.17, 10));
+      const nL = 4 + Math.floor(r() * 2);
+      for (let i = 0; i < nL; i++) {
+        const a = (i / nL) * Math.PI * 2 + r() * 0.8, len = 1.8 + r() * 1.4;
+        const mid = top.clone().add(new Vector3(Math.cos(a) * len * 0.45, 0.6 + r() * 0.5, Math.sin(a) * len * 0.45));
+        const end = top.clone().add(new Vector3(Math.cos(a + (r() - 0.5) * 0.6) * len, 1.4 + r() * 1.2, Math.sin(a + (r() - 0.5) * 0.6) * len));
+        trunks.push(limb([top.clone().add(new Vector3(0, -0.4, 0)), mid, end], 0.13, 0.035, 7));
       }
       const clumps = 6 + Math.floor(r() * 3);
       for (let i = 0; i < clumps; i++) {
         const a = r() * Math.PI * 2, d = 0.6 + r() * 1.7;
         const R = 1.2 + r() * 0.8;
-        const cx = x + Math.cos(a) * d, cy = G + h + 0.9 + r() * 2.0, cz = z + Math.sin(a) * d;
-        masses.push(placed(new IcosahedronGeometry(R * 0.78, 2), [cx, cy, cz], [0, 0, 0], [1, 0.8, 1]));
+        const cx = x + lean.x + Math.cos(a) * d, cy = G + h + 0.9 + r() * 2.0, cz = z + lean.z + Math.sin(a) * d;
+        const sx = 0.8 + r() * 0.5, sy = 0.6 + r() * 0.3, sz = 0.8 + r() * 0.5;
+        masses.push(placed(new IcosahedronGeometry(R * 0.72, 2), [cx, cy, cz], [0, r() * 3, 0], [sx, sy, sz]));
         const n = Math.round((this.light ? 120 : 240) * R * R);
         for (let k = 0; k < n; k++) {
           const u = r() * 2 - 1, th = r() * Math.PI * 2, rr = Math.cbrt(0.55 + r() * 0.45) * R;
-          q.set(Math.sqrt(1 - u * u) * Math.cos(th), u * 0.8, Math.sqrt(1 - u * u) * Math.sin(th));
+          q.set(Math.sqrt(1 - u * u) * Math.cos(th) * sx, u * sy, Math.sqrt(1 - u * u) * Math.sin(th) * sz);
           const pos = new Vector3(cx + q.x * rr, cy + q.y * rr, cz + q.z * rr);
           const m = new Matrix4().makeRotationFromEuler(new Euler(r() * 6.28, r() * 6.28, r() * 6.28));
           const sc = (this.light ? 0.34 : 0.26) + r() * 0.12;
@@ -493,15 +516,15 @@ export class OldTown {
     // parasols
     const pm = new MeshStandardNodeMaterial({ roughness: 0.85, side: DoubleSide });
     const ang = atan(positionLocal.x, positionLocal.z);
-    pm.colorNode = mix(color(0x2f4f3e), color(0xefe6d2), smoothstep(-0.05, 0.05, sin(ang.mul(4))));
+    pm.colorNode = mix(color(0x2f4f3e), color(0xefe6d2), smoothstep(-0.05, 0.05, sin(uv().x.mul(Math.PI * 8))));
+    void ang;
+    const poles: BufferGeometry[] = [], shades: BufferGeometry[] = [];
     for (const { x, z } of cloth) {
-      const pole = new Mesh(new CylinderGeometry(0.025, 0.025, 2.4, 6), iron);
-      pole.position.set(x, G + 1.2, z);
-      this.root.add(pole);
-      const u = new Mesh(new ConeGeometry(1.25, 0.45, 8, 1, true), pm);
-      u.position.set(x, G + 2.45, z);
-      this.root.add(u);
+      poles.push(placed(new CylinderGeometry(0.025, 0.025, 2.4, 6), [x, G + 1.2, z]));
+      shades.push(placed(new ConeGeometry(1.25, 0.45, 8, 1, true), [x, G + 2.45, z]));
     }
+    this.root.add(new Mesh(merge(poles), iron));
+    this.root.add(new Mesh(merge(shades), pm));
     this.harbor.places['cafe'] = new Vector3(c.x, G, c.z);
   }
 
@@ -533,6 +556,50 @@ export class OldTown {
       const m = new MeshStandardNodeMaterial({ color: k, roughness: 0.4 });
       this.root.add(new Mesh(merge(produce[k]), m));
     }
+  }
+
+  // ------------------------------------------------------------------ benches, bollards, planters
+  private furniture() {
+    const wood = makePBR(Tex.deck(), { tint: 0xb99a72, porosity: 0.6 });
+    const iron = new MeshStandardNodeMaterial({ color: 0x17191b, roughness: 0.45, metalness: 0.75 });
+    const slats: BufferGeometry[] = [], frames: BufferGeometry[] = [], pots: BufferGeometry[] = [], shrubs: BufferGeometry[] = [];
+    const bench = (x: number, z: number, ry: number) => {
+      for (let i = 0; i < 4; i++) slats.push(placed(new BoxGeometry(1.8, 0.04, 0.09), [0, 0.46, -0.16 + i * 0.11], [0, 0, 0]).applyMatrix4(new Matrix4().makeRotationY(ry).setPosition(x, G, z)));
+      for (let i = 0; i < 3; i++) slats.push(placed(new BoxGeometry(1.8, 0.09, 0.035), [0, 0.62 + i * 0.12, -0.26], [-0.18, 0, 0]).applyMatrix4(new Matrix4().makeRotationY(ry).setPosition(x, G, z)));
+      for (const sx of [-0.8, 0.8]) {
+        frames.push(placed(new BoxGeometry(0.05, 0.46, 0.06), [sx, 0.23, 0.18]).applyMatrix4(new Matrix4().makeRotationY(ry).setPosition(x, G, z)));
+        frames.push(placed(new BoxGeometry(0.05, 0.92, 0.06), [sx, 0.46, -0.24], [-0.18, 0, 0]).applyMatrix4(new Matrix4().makeRotationY(ry).setPosition(x, G, z)));
+        frames.push(placed(new BoxGeometry(0.05, 0.05, 0.5), [sx, 0.66, 0.0]).applyMatrix4(new Matrix4().makeRotationY(ry).setPosition(x, G, z)));
+      }
+    };
+    for (const [x, z, ry] of [[-6, -88, 0], [6, -88, 0], [-6, -112, Math.PI], [6, -112, Math.PI], [-19, -97, Math.PI / 2], [-19, -104, Math.PI / 2]]) bench(x, z, ry);
+    // cast-iron bollards closing the square to traffic along the harbour side
+    for (let x = -20; x <= 20; x += 2.5) {
+      if (Math.abs(x) < 4) continue;
+      frames.push(placed(new CylinderGeometry(0.09, 0.12, 0.85, 12), [x, G + 0.43, -81.6]));
+      frames.push(placed(new SphereGeometry(0.1, 12, 8), [x, G + 0.88, -81.6]));
+      frames.push(placed(new TorusGeometry(0.115, 0.02, 6, 16), [x, G + 0.7, -81.6], [Math.PI / 2, 0, 0]));
+    }
+    // stone planters with clipped box shrubs at the square's corners
+    for (const [x, z] of [[-20.5, -83.5], [20.5, -83.5], [-20.5, -116.5], [20.5, -116.5], [-3.5, -82], [3.5, -82]]) {
+      pots.push(placed(new BoxGeometry(1.4, 0.7, 1.4), [x, G + 0.35, z]));
+      pots.push(placed(new BoxGeometry(1.55, 0.1, 1.55), [x, G + 0.72, z]));
+      const g = new IcosahedronGeometry(0.62, 3);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const f = 1 + 0.06 * Math.sin(p.getX(i) * 13 + x) * Math.sin(p.getY(i) * 11 + z); p.setXYZ(i, p.getX(i) * f, p.getY(i) * f * 0.85, p.getZ(i) * f); }
+      g.computeVertexNormals();
+      shrubs.push(placed(g, [x, G + 1.15, z]));
+    }
+    this.root.add(new Mesh(merge(slats), wood));
+    this.root.add(new Mesh(merge(frames), iron));
+    const stone = makePBR(Tex.stone(), { repeat: [1, 1], porosity: 0.35 });
+    stone.colorNode = stone.colorNode.mul(vec3(1.5, 1.42, 1.25));
+    this.root.add(new Mesh(worldUV(merge(pots), 0.8), stone));
+    const box = new MeshStandardNodeMaterial({ roughness: 0.8 });
+    const bn = mx_noise_float(positionWorld.mul(14)).mul(0.5).add(0.5);
+    box.colorNode = mix(vec3(0.03, 0.06, 0.02), vec3(0.1, 0.16, 0.04), bn).mul(smoothstep(-0.4, 0.8, normalWorld.y).mul(0.4).add(0.7));
+    box.normalNode = normalWorld.add(vec3(bn.sub(0.5), 0, mx_noise_float(positionWorld.mul(17)).mul(0.5))).normalize();
+    this.root.add(new Mesh(merge(shrubs), box));
   }
 
   // ------------------------------------------------------------------ lamps
@@ -620,13 +687,13 @@ export class OldTown {
     const glassy = new MeshStandardNodeMaterial({ roughness: 0.25, metalness: 0.2 });
     const fl = positionWorld.y.mul(1 / 3.6).fract();
     const along = mix(positionWorld.x, positionWorld.z, normalWorldGeometry.x.abs()).mul(1 / 3).fract();
-    const cell = floor(positionWorld.mul(vec3(0.33, 1 / 3.6, 0.33)));
-    const hh = h11(cell.x.add(cell.y.mul(31)).add(cell.z.mul(7)));
+    const alongW = mix(positionWorld.x, positionWorld.z, normalWorldGeometry.x.abs());
+    const hh = h11(floor(alongW.mul(1 / 12)).mul(7.3).add(floor(positionWorld.y.mul(1 / 7.2)).mul(31.1))); // big lit patches: single windows shimmer at 1 km
     const band = smoothstep(0.72, 0.78, fl); // spandrel between floors
     const mull = smoothstep(0.9, 0.95, along);
     const tint = h11(floor(positionWorld.x.mul(0.02)).add(floor(positionWorld.z.mul(0.02)).mul(5)));
     glassy.colorNode = mix(mix(vec3(0.09, 0.11, 0.13), vec3(0.16, 0.19, 0.2), tint), vec3(0.3, 0.3, 0.29), band.max(mull).mul(0.8));
-    glassy.emissiveNode = vec3(1.0, 0.8, 0.55).mul(smoothstep(0.72, 0.75, hh)).mul(float(1).sub(band)).mul(this.harbor.uNight).mul(1.4);
+    glassy.emissiveNode = vec3(1.0, 0.8, 0.55).mul(smoothstep(0.6, 0.7, hh)).mul(this.harbor.uNight).mul(0.55);
     const tm = new Mesh(merge(towers), glassy);
     tm.userData.noShadow = true;
     this.root.add(tm);
@@ -671,6 +738,24 @@ export class OldTown {
 }
 
 // ------------------------------------------------------------------ helpers
+/** A tapered, curving branch along a few points (radius r0 at the base to r1 at the tip). */
+function limb(pts: Vector3[], r0: number, r1: number, radial: number) {
+  const curve = new CatmullRomCurve3(pts);
+  const seg = 10;
+  const g = new TubeGeometry(curve, seg, 1, radial, false);
+  const p = g.attributes.position;
+  const ring = radial + 1;
+  for (let i = 0; i <= seg; i++) {
+    const c = curve.getPointAt(i / seg), rr = r0 + (r1 - r0) * Math.pow(i / seg, 0.8);
+    for (let j = 0; j < ring; j++) {
+      const k = i * ring + j;
+      p.setXYZ(k, c.x + (p.getX(k) - c.x) * rr, c.y + (p.getY(k) - c.y) * rr, c.z + (p.getZ(k) - c.z) * rr);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function signTexture(text: string, paint: number, ink: string) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
   const k = c.getContext('2d')!;

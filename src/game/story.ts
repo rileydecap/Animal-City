@@ -54,7 +54,7 @@ class Ring {
 type RaceState = 'off' | 'countdown' | 'on' | 'done';
 
 export class Story {
-  readonly gristle = new Gull(1.15);
+  readonly gristle = new Gull(1.5);
   private gPos = new Vector3();
   private gYaw = 0;
   private gMode: 'hidden' | 'arriving' | 'perched' | 'racing' | 'returning' = 'hidden';
