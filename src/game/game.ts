@@ -160,7 +160,7 @@ export class Game {
     this.jobs = new Jobs(this.d.scene, places, this.j, {
       say: (t, at, who) => this.hud.say(t, at, who),
       goal: (t) => this.hud.goal(t),
-      paid: (b, t, n, tr) => { this.hud.paid(b, t, n, tr); this.refreshHud(); this.save(); },
+      paid: (b, t, n, tr) => { this.chase.closeUp = 2.5; this.hud.paid(b, t, n, tr); this.refreshHud(); this.save(); },
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
       levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(lvl === 2 ? 'Animals start waving you down' : 'Regulars come to you. Fares +25%'); },

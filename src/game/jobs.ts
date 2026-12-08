@@ -173,7 +173,7 @@ export class Jobs {
     const lvl = trustLevel(this.j.trust);
     for (const job of this.jobs) {
       job.t += dt;
-      job.critter.anim(this.t + job.t, job.state === 'waiting' && f.pos.distanceTo(job.critter.group.position) < 12 ? 1 : 0);
+      job.critter.anim(this.t + job.t, job.state === 'leaving' || (job.state === 'waiting' && f.pos.distanceTo(job.critter.group.position) < 12) ? 1 : 0);
       job.beacon.setAlpha(this.guidance && job.state === 'waiting' ? MathUtils.clamp(f.pos.distanceTo(job.from.pos) / 10 - 0.3, 0, 1) : 0);
       if (job.state === 'waiting') {
         // face the pelican when it's close

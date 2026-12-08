@@ -3,7 +3,7 @@
 // pay popups and level-up banners. Everything fades when nothing changes.
 import { PerspectiveCamera, Vector3 } from 'three/webgpu';
 
-interface Bubble { el: HTMLElement; at: Vector3; t: number; life: number }
+interface Bubble { el: HTMLElement; at: Vector3; who?: string; t: number; life: number }
 
 export class HUD {
   readonly root: HTMLElement;
@@ -95,9 +95,10 @@ export class HUD {
     if (who) (el.querySelector('b') as HTMLElement).textContent = who;
     (el.querySelector('span') as HTMLElement).textContent = text;
     this.root.querySelector('.hud-bubbles')!.appendChild(el);
-    // keep at most 2 bubbles on a phone screen
+    // one bubble per speaker, and at most 2 on a phone screen
+    for (const b of [...this.bubbles]) if (who && b.who === who) { b.el.remove(); this.bubbles.splice(this.bubbles.indexOf(b), 1); }
     while (this.bubbles.length >= 2) { const b = this.bubbles.shift()!; b.el.remove(); }
-    this.bubbles.push({ el, at, t: 0, life: 2.6 + text.length * 0.045 });
+    this.bubbles.push({ el, at, who, t: 0, life: 2.6 + text.length * 0.045 });
   }
 
   paid(base: number, tip: number, note: string, trust: number) {
@@ -107,6 +108,19 @@ export class HUD {
     el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
     clearTimeout((el as any)._t);
     (el as any)._t = setTimeout(() => (el.hidden = true), 3200);
+    // coins fly from the payout up into the counter
+    const to = this.coinsEl.getBoundingClientRect();
+    const from = el.getBoundingClientRect();
+    for (let i = 0; i < 7; i++) {
+      const c = document.createElement('i');
+      c.className = 'flycoin';
+      const x0 = from.left + from.width / 2 + (Math.random() - 0.5) * 60, y0 = from.top + 30;
+      c.style.left = `${x0}px`; c.style.top = `${y0}px`;
+      this.root.appendChild(c);
+      const dx = to.left + to.width / 2 - x0, dy = to.top + 10 - y0;
+      c.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${dx * 0.3}px, ${dy * 0.2 - 40}px) scale(1.1)`, opacity: 1, offset: 0.35 }, { transform: `translate(${dx}px, ${dy}px) scale(0.6)`, opacity: 0.2 }],
+        { duration: 900 + i * 70, delay: 350 + i * 60, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'both' }).onfinish = () => c.remove();
+    }
   }
 
   banner(title: string, sub: string) {

@@ -248,7 +248,7 @@ export class Pelican {
       h: (0.054 * Math.sin(Math.min(1, s * 2.4) * Math.PI * 0.5) + 0.001) * (1 - Math.pow(s, 1.8) * 0.6),
       dy: s * 0.004,
     }), 40, 36);
-    this.featherCoat(hg, (a, b) => this.headColor(a, b), { thick: 0.006, rows: 40, cols: 30, headW: () => float(1) });
+    this.featherCoat(hg, (a, b) => this.headColor(a, b), { thick: 0.0032, rows: 40, cols: 30, headW: () => float(1) });
   }
 
   /** Point on the body surface (CPU mirror of the loft), for placing folded wing feathers. */
@@ -459,7 +459,7 @@ export class Pelican {
       const edgeAmt = smoothstep(0.35, 0.5, abs(uv().x.sub(0.5)));
       const top = mix(tint, edge, edgeAmt.mul(0.8));
       const c = select(frontFacing, top, mix(top, color(PAL.under), 0.55));
-      return c.mul(this.uBody).mul(lum.mul(1.4).add(0.25)).mul(mix(float(1), float(0.6), uWetness));
+      return c.mul(this.uBody).mul(lum.mul(0.75).add(0.55)).mul(mix(float(1), float(0.6), uWetness));
     })();
     m.opacityNode = tex.a;
     m.roughnessNode = mix(float(0.7), float(0.35), uWetness);
