@@ -88,7 +88,7 @@ export class CrewFlyers {
   constructor(private scene: Scene, private make: () => Pelican) {}
 
   sync(crew: CrewMember[]) {
-    const flying = crew.filter((c) => c.route).slice(0, 3);
+    const flying = crew.filter((c) => c.route && c.id !== 'gristle').slice(0, 3);
     for (const b of [...this.birds]) if (!flying.some((c) => c.id === b.id)) { b.g.visible = false; b.id = ''; }
     for (const c of flying) {
       if (this.birds.some((b) => b.id === c.id)) continue;

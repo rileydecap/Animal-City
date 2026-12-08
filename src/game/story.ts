@@ -25,7 +25,9 @@ export const CHAPTERS = [
   { n: 1, title: 'Nobody', sub: 'Beg for rides. Earn a little trust. Fix up one nest.' },
   { n: 2, title: 'Making a name', sub: 'A rival rules the harbour sky. Show him who flies best.' },
   { n: 3, title: 'Going pro', sub: 'Rush jobs, night flights, and a passenger with a secret.' },
-  { n: 4, title: 'The boss', sub: 'Greyline wants the harbour. Build an airline big enough to stand up to them.' },
+  { n: 4, title: 'The boss', sub: 'Hire pilots. Gristle\'s gulls will not like it.' },
+  { n: 5, title: 'The takeover', sub: 'Greyline wants the harbour. Uncle Bartleby has a plan.' },
+  { n: 6, title: 'Pelican Air', sub: 'The harbour is safe. Keep flying.' },
 ];
 
 const GRISTLE = 'Captain Gristle';
@@ -208,7 +210,7 @@ export class Story {
       this.later(2500, () => {
         this.ui.banner('Greyline Developments', 'Chapter 3 complete');
         this.ui.sound('levelup');
-        this.later(4200, () => this.ui.toast('Chapter 4: The boss arrives in the next update'));
+        this.later(4200, () => { this.ui.banner(`Chapter 4: ${CHAPTERS[3].title}`, 'Hire your first pilots'); this.ui.sound('levelup'); });
       });
     }
   }
@@ -245,7 +247,8 @@ export class Story {
     this.talkLock = Math.max(0, this.talkLock - dt);
     this.checkCh1();
     this.checkCh3();
-    this.updateGristle(dt, f);
+    if (this.j.chapter >= 4) this.gristle.root.visible = false; // chapter 4 on: the finale has its own Gristle
+    else this.updateGristle(dt, f);
     if (this.j.chapter !== 2) return null;
     if (this.racing || this.race === 'done') return this.updateRace(dt, f);
     const near = (p: Vector3, r: number) => Math.hypot(f.pos.x - p.x, f.pos.z - p.z) < r && Math.abs(f.pos.y - p.y) < 2.5;

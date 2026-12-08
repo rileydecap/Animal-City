@@ -268,3 +268,5 @@ button { touch-action: manipulation; }
 .crewc .stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; grid-auto-flow: column; column-gap: 8px; }
 .crewc .stats span { font-size: 13px; letter-spacing: 1px; color: #ffd27a; }
 .crewc .seg button:disabled { opacity: 0.35; }
+.choice .body .primary { display: block; width: 100%; margin: 10px 0 0; text-align: center; padding: 12px 14px; line-height: 1.25; }
+.choice .body .primary:disabled { opacity: 0.45; }

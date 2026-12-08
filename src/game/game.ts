@@ -14,6 +14,7 @@ import { Audio } from './audio';
 import { SaveStore, newPelican, type PelicanJourney } from './save';
 import { buildPlaces } from './places';
 import { Story, CHAPTERS } from './story';
+import { Finale } from './finale';
 import { Finds } from './finds';
 import { ITEMS, BUILDS, WHERE, rollFind, count, add, ORDERS } from './items';
 import { TRACKS, owned, nextTier, blocker, canBuy, anyAffordable } from './tracks';
@@ -47,6 +48,8 @@ export class Game {
   readonly fish: Fishery;
   jobs: Jobs | null = null;
   story: Story | null = null;
+  finale: Finale | null = null;
+  private plansAboard = false;
   finds: Finds | null = null;
   private biscuit: Critter;
   private pawnPos = new Vector3(22.6, 2.4, -111.0);
@@ -133,6 +136,8 @@ export class Game {
     this.jobs = null;
     this.story?.dispose();
     this.story = null;
+    this.finale?.dispose();
+    this.finale = null;
     this.finds?.dispose();
     this.finds = null;
     this.treeCD = {};
@@ -205,7 +210,7 @@ export class Game {
       toast: (t) => this.hud.toast(t),
       sound: (n) => this.audio.play(n),
       levelUp: (lvl, name) => { if (this.flight.mode === 'flying') this.slow = 1.4; this.hud.banner(name, `Trust level ${lvl}`); this.hud.toast(['', 'Animals start waving you down', 'Regulars come to you. Fares +25%. Rush jobs open with the booking board', 'Favorite! Fares +75%', 'Legend! Fares doubled. The whole city knows you'][lvl - 1]); },
-      delivered: (info) => this.story?.onDelivered(info),
+      delivered: (info) => { this.story?.onDelivered(info); this.finale?.onDelivered(info); },
       isNight: () => this.isNight(),
       boardOpen: () => (this.j?.story.c2 ?? 0) >= 4,
       nightMul: () => ((this.j?.upgrades.lamp ?? 0) >= 1 ? 1.75 : 1.25),
@@ -228,6 +233,28 @@ export class Game {
     this.story.towerSolid = () => H.solids.find((x) => x.name === 'clock tower');
     this.story.spawnStoryFlight = (def, from, to) => { this.jobs?.spawnStory(def, from, to); };
     this.story.hasJob = (id) => !!this.jobs?.jobs.some((x) => x.def.id === id && x.state !== 'leaving');
+    this.finale?.dispose();
+    this.finale = new Finale(this.d.scene, this.j, {
+      say: (t, at, who) => this.hud.say(t, at, who),
+      goal: (t) => this.hud.goal(t),
+      toast: (t) => this.hud.toast(t),
+      banner: (a, b) => this.hud.banner(a, b),
+      sound: (n) => this.audio.play(n as any),
+      reward: (c, tr) => { const j = this.j!; j.coins += c; j.earnedToday += c; j.trust += tr; this.hud.paid(c, 0, '', tr); this.refreshHud(); },
+      choose: (title, body, options) => this.choose(title, body, options),
+      spawnStoryFlight: (def, from, to) => { this.jobs?.spawnStory(def, from, to); },
+      hasJob: (id) => !!this.jobs?.jobs.some((x) => x.def.id === id && x.state !== 'leaving'),
+      setHour: (h) => this.d.setHour(h),
+      hireGristle: () => {
+        const j = this.j!;
+        if (j.crew.some((c) => c.id === 'gristle')) return;
+        j.crew.push({ id: 'gristle', name: 'Captain Gristle', speed: 5, care: 2, stamina: 4, trait: 'Showoff', wage: 60, happy: 80, route: 'harbour', variant: 0, fresh: true });
+        this.hud.toast('Captain Gristle joins your crew (he brought his cap)');
+      },
+      carryPlans: (on) => { this.plansAboard = on; },
+      ending: () => this.showEnding(),
+      save: () => this.save(),
+    }, H.places, this.village.home);
     this.village.setBoard((this.j.story.c2 ?? 0) >= 4);
     this.village.setBuilds(this.j.builds);
     this.finds?.dispose();
@@ -328,6 +355,45 @@ export class Game {
     this.swap('upgrades');
   }
 
+  /** A one-question choice screen for story decisions. */
+  private choose(title: string, body: string, options: Array<{ label: string; disabled?: boolean }>): Promise<number> {
+    this.screens.choice ??= listScreen('choice', '', () => {});
+    const s = this.screens.choice;
+    s.q('h2').textContent = title;
+    (s.q('[data-a="back"]') as HTMLElement).style.display = 'none';
+    s.q('.body').innerHTML = `<p>${esc(body)}</p>` + options.map((o, i) => `<button type="button" class="primary" data-c="${i}" ${o.disabled ? 'disabled' : ''}>${esc(o.label)}</button>`).join('');
+    this.state = 'menu';
+    this.input.setVisible(false);
+    this.swap('choice');
+    return new Promise((res) => {
+      s.root.onclick = (e) => {
+        const b = (e.target as HTMLElement).closest('button[data-c]') as HTMLButtonElement | null;
+        if (!b || b.disabled) return;
+        this.audio.play('ui');
+        this.closeMarket();
+        res(Number(b.dataset.c));
+      };
+    });
+  }
+
+  /** The pelican's own ending: a short epilogue card, then free play. */
+  private showEnding() {
+    const j = this.j!;
+    this.screens.ending ??= listScreen('ending', 'Pelican Air', () => this.closeMarket());
+    const s = this.screens.ending;
+    s.q('[data-a="back"]').textContent = 'Keep flying';
+    s.q('.body').innerHTML = `
+      <p class="owner">The plans sank somewhere past the moored boats. By morning nobody at Greyline could remember what the harbour mall was supposed to look like, and nobody wanted to draw it again.</p>
+      <p>The old pier stays. The market stays. Doris's forty cousins stay, loudly.</p>
+      <p>And every morning the sky over the harbour fills with pelicans in Pelican Air caps, flown by a crew that started with one bird begging for rides.</p>
+      <h3>${esc(j.name)}'s story</h3>
+      <p class="fine">${j.deliveries} passenger${j.deliveries === 1 ? '' : 's'} flown · ${j.crew.length} crew · trust ${TRUST_LEVELS[trustLevel(j.trust) - 1].name} · ${Math.round(j.playtime / 60)} minutes in the air</p>
+      <p class="fine">The mole and the dog have their own stories still to come. Free play continues: max every upgrade, grow the crew and find every Treasure.</p>`;
+    this.state = 'menu';
+    this.input.setVisible(false);
+    this.swap('ending');
+  }
+
   // ------------------------------------------------------------------ crew
   private crewCandidates() {
     const j = this.j!, day = j.story.crewDay ?? 0;
@@ -399,7 +465,7 @@ export class Game {
   private crewHour(h: number, last: boolean) {
     const j = this.j!, tier = j.upgrades.crewT ?? 0;
     for (const c of j.crew) {
-      const e = hourly(c, tier, h);
+      const e = hourly(c, tier, h) * (this.finale?.sabotageMul() ?? 1);
       if (e > 0) { j.coins += Math.round(e); j.earnedToday += Math.round(e); this.crewEarned += Math.round(e); }
       if (c.route) c.happy = Math.max(1, Math.min(100, c.happy + routeMood(c.route)));
     }
@@ -462,7 +528,7 @@ export class Game {
     const j = this.j!, lvl = trustLevel(j.trust);
     const regs = [['pip', 'Pip', 'A brave little mouse. Commutes to the Marigold.'], ['pennywhistle', 'Mrs. Pennywhistle', 'Elderly hedgehog. Likes it gentle. Tips in cookies.'], ['doris', 'Doris', 'A bullfrog with a stall at the fish market.'], ['clementine', 'Clementine', 'Squirrel barista at the Harbour Light Café in Old Town. Loves a swoop.']];
     const ch = CHAPTERS[Math.min(j.chapter, CHAPTERS.length) - 1];
-    const objs = this.story?.objectives() ?? [];
+    const objs = (j.chapter >= 4 ? this.finale?.objectives() : this.story?.objectives()) ?? [];
     this.screens.journal.q('.body').innerHTML = `
       <p><b>${esc(j.name)}</b>, founder of Pelican Air</p>
       <h3>Chapter ${ch.n}: ${ch.title}</h3>
@@ -730,13 +796,13 @@ export class Game {
     inp.update();
     if (inp.state.pause) { this.pause(); return; }
     this.flight.update(dt, inp.state);
-    this.d.pelican.carry = this.jobs?.current ? 0.45 : this.j && this.j.fish > 0 ? Math.min(0.7, 0.3 + this.j.fish * 0.07) : 0;
+    this.d.pelican.carry = this.jobs?.current || this.plansAboard ? 0.45 : this.j && this.j.fish > 0 ? Math.min(0.7, 0.3 + this.j.fish * 0.07) : 0;
     const carrying = !!this.jobs?.current;
-    const sGoal = this.story?.goal(carrying) ?? null;
-    const quiet = !!this.story?.wantsQuiet(this.flight, carrying);
+    const sGoal = this.story?.goal(carrying) ?? this.finale?.goal(carrying) ?? null;
+    const quiet = !!this.story?.wantsQuiet(this.flight, carrying) || !!this.finale?.wantsQuiet();
     if (this.jobs) this.jobs.quiet = quiet;
     // one-off story moments (talk, race, build) take the action button over passengers
-    const sLabel = this.story ? this.story.update(dt, this.flight, inp.state.action, carrying) : null;
+    const sLabel = (this.story ? this.story.update(dt, this.flight, inp.state.action, carrying) : null) ?? (this.finale ? this.finale.update(dt, this.flight, inp.state.action, carrying) : null);
     let label = this.jobs ? this.jobs.update(dt, this.flight, inp.state.action && !sLabel) : null;
     const j = this.j!;
     if (sLabel) label = sLabel;
@@ -800,7 +866,7 @@ export class Game {
     }
     const groundY = this.d.waterH(this.flight.pos.x, this.flight.pos.z);
     this.audio.update(this.flight.speed, this.flight.pos.y - groundY, this.flight.mode === 'flying' || this.flight.mode === 'takeoff');
-    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.story?.target(carrying) ?? (!carrying && this.trouble && this.d.harbor.places[this.trouble.place] ? { pos: this.d.harbor.places[this.trouble.place], label: 'Crew' } : null) ?? (!carrying && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.compassJobOrFind(carrying)), birdPos: this.flight.pos });
+    this.hud.update(dt, cam, { stamina: this.flight.stamina, staminaMax: this.flight.staminaMax, heading: this.flight.yaw, target: this.story?.target(carrying) ?? this.finale?.target(carrying) ?? (!carrying && this.trouble && this.d.harbor.places[this.trouble.place] ? { pos: this.d.harbor.places[this.trouble.place], label: 'Crew' } : null) ?? (!carrying && j.fish >= this.fishCap() ? { pos: this.marketPos, label: 'Fish market' } : this.compassJobOrFind(carrying)), birdPos: this.flight.pos });
     j.playtime += dt;
     this.saveT += dt;
     if (this.saveT > 30) { this.saveT = 0; this.save(); }
