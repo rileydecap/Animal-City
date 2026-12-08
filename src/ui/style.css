@@ -286,3 +286,8 @@ body.mole .hud-trust { display: none; }
 .mole-hud .hunger.low b { background: #e0574a; animation: molelow 0.9s ease-in-out infinite; }
 @keyframes molelow { 50% { opacity: 0.45; } }
 body:not(.game) .mole-hud, body:has(.screen:not([hidden])) .mole-hud { display: none; }
+.tbtn.on { background: rgba(255, 170, 110, 0.38); border-color: rgba(255, 200, 150, 0.85); box-shadow: 0 0 18px rgba(255, 150, 90, 0.45); }
+.mole-hud .bar i { height: 6px; border-radius: 3px; }
+.mole-hud { font-size: 12px; }
+@media (max-height: 700px) { body.mole .hud-compass { width: min(150px, 40vw); } }
+.mole-hud { top: calc(var(--safe-top) + 152px); }

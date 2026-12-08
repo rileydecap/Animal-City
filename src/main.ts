@@ -76,6 +76,8 @@ async function boot() {
     rain.mesh.visible = v;
     // the sky domes would show through any gap in the dirt
     sky.sky.visible = sky.night.visible = sky.haze.visible = v;
+    sky.light.castShadow = v;
+    pipeline.setUnderground(!v);
     if (v) sky.bakeEnvironment();
   };
 

@@ -25,6 +25,10 @@ export class Pipeline {
   readonly bokeh = uniform(0);       // 0 = DOF off; animated up in photo/dialogue shots
   readonly exposure = uniform(1);
   readonly motionAmount = uniform(0.6);
+  /** 0 underground: the tunnel is too small for screen-space reflections. */
+  readonly ssrAmount = uniform(1);
+  private aoPass: any = null;
+  private underground = false;
   private bloomPass: any = null;
 
   constructor(private renderer: any, private scene: any, private camera: any, private preset: Preset) {
@@ -62,8 +66,9 @@ export class Pipeline {
     if (p.ao) {
       const aoPass = ao(depth, normal, this.camera);
       aoPass.resolutionScale = 0.5;
-      aoPass.radius.value = 0.6;
-      aoPass.thickness.value = 1.2;
+      aoPass.radius.value = this.underground ? 0.1 : 0.6;
+      this.aoPass = aoPass;
+      aoPass.thickness.value = this.underground ? 0.2 : 1.2;
       aoPass.scale.value = 1.0;
       const aoTex = aoPass.getTextureNode();
       color = vec4(color.rgb.mul(mix(float(1), aoTex.sample(screenUV).r, 0.85)), color.a);
@@ -74,7 +79,7 @@ export class Pipeline {
       s.maxDistance.value = 12;
       s.thickness.value = 0.05;
       s.resolutionScale = 0.5;
-      color = vec4(color.rgb.add(s.rgb), color.a);
+      color = vec4(color.rgb.add(s.rgb.mul(this.ssrAmount)), color.a);
     }
     if (p.antialias === 'traa') {
       const t = traa(color, depth, vel, this.camera);
@@ -125,6 +130,14 @@ export class Pipeline {
     this.preset = p;
     this.bloomPass = null;
     this.build();
+  }
+
+  /** Tune the post effects for a 0.2 m tunnel instead of a harbour. */
+  setUnderground(v: boolean) {
+    this.underground = v;
+    if (this.aoPass) { this.aoPass.radius.value = v ? 0.1 : 0.6; this.aoPass.thickness.value = v ? 0.2 : 1.2; }
+    this.ssrAmount.value = v ? 0 : 1;
+    this.motionAmount.value = v ? 0 : 0.6;
   }
 
   render() {

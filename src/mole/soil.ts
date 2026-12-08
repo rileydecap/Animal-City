@@ -10,6 +10,7 @@ export const N = 16;            // cells per chunk side
 export const VOX = 0.08;        // metres per cell
 const S = N + 2;                // samples per side: -1 .. N
 const SOLID = 1;
+const POS_CAP = 0.12;      // field values above this are stored as plain solid
 
 // cheap 3D value noise for organic tunnel walls (JS side)
 function hash(x: number, y: number, z: number) { let h = (x * 374761393 + y * 668265263 + z * 1274126177) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
@@ -24,13 +25,16 @@ export function vnoise(x: number, y: number, z: number) {
 class Chunk {
   readonly f = new Float32Array(S * S * S).fill(SOLID);
   mesh: Mesh | null = null;
-  dirty = false;
+  /** Cached save string, cleared on every change. */
+  enc: string | null = null;
   constructor(readonly cx: number, readonly cy: number, readonly cz: number) {}
 }
 
 export class Soil {
   readonly root = new Group();
   private chunks = new Map<string, Chunk>();
+  private dirty = new Set<Chunk>();
+  private lastFlush = 0;
   readonly material: MeshStandardNodeMaterial;
   /** 0..1: how strongly the Sense glow tints the walls. */
   readonly uSense = uniform(0);
@@ -89,14 +93,24 @@ export class Soil {
 
   /** Open a sphere of tunnel. Returns how much soil was removed (0 = it was already open). */
   carve(c: Vector3, r: number, rough = 0.12): number {
-    const lo = new Vector3(c.x - r - VOX * 2, c.y - r - VOX * 2, c.z - r - VOX * 2).divideScalar(VOX).floor();
-    const hi = new Vector3(c.x + r + VOX * 2, c.y + r + VOX * 2, c.z + r + VOX * 2).divideScalar(VOX).ceil();
+    return this.carveShape(c, c, r, rough);
+  }
+
+  /** Open a capsule from a to b (a smooth run with no ribs between steps). */
+  carveCapsule(a: Vector3, b: Vector3, r: number, rough = 0.12): number {
+    return this.carveShape(a, b, r, rough);
+  }
+
+  private carveShape(a: Vector3, b: Vector3, r: number, rough: number): number {
+    const pad = r * (1 + rough) + VOX * 2;
+    const lo = new Vector3(Math.min(a.x, b.x) - pad, Math.min(a.y, b.y) - pad, Math.min(a.z, b.z) - pad).divideScalar(VOX).floor();
+    const hi = new Vector3(Math.max(a.x, b.x) + pad, Math.max(a.y, b.y) + pad, Math.max(a.z, b.z) + pad).divideScalar(VOX).ceil();
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z, ab2 = abx * abx + aby * aby + abz * abz;
     let removed = 0;
-    // every chunk whose sample range (-1..N) overlaps the box
     for (let cz = Math.floor((lo.z - 1) / N); cz <= Math.floor((hi.z + 1) / N); cz++)
       for (let cy = Math.floor((lo.y - 1) / N); cy <= Math.floor((hi.y + 1) / N); cy++)
         for (let cx = Math.floor((lo.x - 1) / N); cx <= Math.floor((hi.x + 1) / N); cx++) {
-          const ch = this.chunk(cx, cy, cz, true)!;
+          let ch = this.chunk(cx, cy, cz, false);
           let touched = false;
           for (let lz = 0; lz < S; lz++) {
             const gz = cz * N + lz - 1; if (gz < lo.z || gz > hi.z) continue;
@@ -105,25 +119,34 @@ export class Soil {
               for (let lx = 0; lx < S; lx++) {
                 const gx = cx * N + lx - 1; if (gx < lo.x || gx > hi.x) continue;
                 const px = gx * VOX, py = gy * VOX, pz = gz * VOX;
-                const d = Math.hypot(px - c.x, py - c.y, pz - c.z) - r * (1 + (vnoise(px * 9, py * 9, pz * 9) - 0.5) * 2 * rough);
-                const i = (lz * S + ly) * S + lx;
-                if (d < ch.f[i]) {
-                  // only count the samples this chunk owns so shared borders aren't double counted
-                  if (lx >= 1 && lx <= N && ly >= 1 && ly <= N && lz >= 1 && lz <= N && ch.f[i] >= 0 && d < 0) removed++;
+                let t = ab2 > 0 ? ((px - a.x) * abx + (py - a.y) * aby + (pz - a.z) * abz) / ab2 : 0;
+                t = t < 0 ? 0 : t > 1 ? 1 : t;
+                const d = Math.hypot(px - a.x - abx * t, py - a.y - aby * t, pz - a.z - abz * t) - r * (1 + (vnoise(px * 9, py * 9, pz * 9) - 0.5) * 2 * rough);
+                // far outside the wall the value doesn't change the mesh: leave it solid so saves stay small
+                if (d >= POS_CAP) continue;
+                ch ??= this.chunk(cx, cy, cz, true)!;
+                const i = (lz * S + ly) * S + lx, old = ch.f[i];
+                if (d < old - 0.002) {
+                  if (lx >= 1 && lx <= N && ly >= 1 && ly <= N && lz >= 1 && lz <= N && old >= 0 && d < 0) removed++;
                   ch.f[i] = Math.max(d, -0.5);
                   touched = true;
                 }
               }
             }
           }
-          if (touched) ch.dirty = true;
+          if (touched && ch) { ch.enc = null; this.dirty.add(ch); }
         }
     return removed;
   }
 
-  /** Re-mesh dirty chunks (call once per frame after carving). */
-  flush() {
-    for (const ch of this.chunks.values()) if (ch.dirty) { ch.dirty = false; this.mesh(ch); }
+  /** Re-mesh dirty chunks. Throttled to ~20 Hz while digging; force for loads. */
+  flush(force = false) {
+    if (!this.dirty.size) return;
+    const now = performance.now();
+    if (!force && now - this.lastFlush < 50) return;
+    this.lastFlush = now;
+    for (const ch of this.dirty) this.mesh(ch);
+    this.dirty.clear();
   }
 
   private mesh(ch: Chunk) {
@@ -192,6 +215,7 @@ export class Soil {
   save(): string[] {
     const out: string[] = [];
     for (const ch of this.chunks.values()) {
+      if (ch.enc) { out.push(ch.enc); continue; }
       const b: number[] = [];
       let any = false;
       for (let i = 0; i < ch.f.length; ) {
@@ -204,7 +228,8 @@ export class Soil {
       }
       if (!any) continue;
       let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-      out.push(`${ch.cx},${ch.cy},${ch.cz}:r${btoa(s)}`);
+      ch.enc = `${ch.cx},${ch.cy},${ch.cz}:r${btoa(s)}`;
+      out.push(ch.enc);
     }
     return out;
   }
@@ -212,6 +237,7 @@ export class Soil {
   load(data: string[]) {
     for (const ch of this.chunks.values()) if (ch.mesh) { ch.mesh.geometry.dispose(); this.root.remove(ch.mesh); }
     this.chunks.clear();
+    this.dirty.clear();
     for (const row of data ?? []) {
       const [k, enc] = row.split(':');
       const [cx, cy, cz] = k.split(',').map(Number);
@@ -227,14 +253,15 @@ export class Soil {
           else put(i++, c);
         }
       }
-      ch.dirty = true;
+      this.dirty.add(ch);
     }
-    this.flush();
+    this.flush(true);
   }
 
   dispose() {
     for (const ch of this.chunks.values()) if (ch.mesh) ch.mesh.geometry.dispose();
     this.chunks.clear();
+    this.dirty.clear();
     this.root.clear();
     this.material.dispose();
   }

@@ -1,8 +1,8 @@
 // The mole's journey (Phase 3, M1): dig through the ground under Old Town,
 // sense worms and lost things through the dirt, eat to keep going, and sell
 // finds to Biscuit through the pawn shop's cellar hatch.
-import { Scene, PerspectiveCamera, Vector3, MathUtils, PointLight, Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, AdditiveBlending, Color, TorusGeometry, InstancedMesh, Matrix4, Quaternion, Euler, DoubleSide } from 'three/webgpu';
-import { uv, vec3, smoothstep, uniform, float, sin, time, positionWorld, floor, fract, mix, mx_noise_float } from 'three/tsl';
+import { Scene, PerspectiveCamera, Vector3, MathUtils, PointLight, Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, MeshStandardNodeMaterial, Sprite, SpriteNodeMaterial, AdditiveBlending, Color, TubeGeometry, CatmullRomCurve3, InstancedMesh, Matrix4, Quaternion, Euler, DoubleSide } from 'three/webgpu';
+import { uv, vec2, vec4, mrt, vec3, smoothstep, uniform, float, sin, time, positionWorld, floor, fract, mix, mx_noise_float } from 'three/tsl';
 import { Soil, vnoise } from './soil';
 import { Mole } from '../animals/mole';
 import type { Input } from '../game/input';
@@ -28,7 +28,9 @@ export interface MoleJourney {
 const G = 2.4;                                   // Old Town ground level
 export const HOME = new Vector3(-12, G - 1.7, -150);  // the home burrow, under the west side of Old Town
 const CELLAR = new Vector3(25.6, G - 1.9, -111.2);    // under Kessler Pawn
-const R = 0.21;                                 // tunnel radius (the mole is scaled up for a phone screen)
+const R = 0.21;
+const UP = new Vector3(0, 1, 0);
+const UP_H = new Vector3(0, R * 0.75, 0);                                 // tunnel radius (the mole is scaled up for a phone screen)
 
 export function newMole(name: string): MoleJourney {
   return { name, coins: 0, hunger: 80, stamina: 100, items: {}, tunnels: [], pos: [HOME.x, HOME.y, HOME.z + 0.6], yaw: Math.PI, chapter: 1, story: {}, upgrades: { claws: 0, belly: 0, nose: 0, pack: 0 }, playtime: 0 };
@@ -61,7 +63,7 @@ export interface MoleDeps {
   save(): void; setSurface(v: boolean): void; quit(): void;
 }
 
-interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Group }
+interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Mesh }
 
 export class MoleGame {
   readonly soil = new Soil(G);
@@ -84,6 +86,11 @@ export class MoleGame {
   private saveT = 0;
   private fainting = 0;
   private sell: Screen | null = null;
+  private lastCarve: Vector3 | null = null;
+  private senseOn = false;
+  private senseT = 0;
+  private diveWas = false;
+  private dugShown = -1;
   private trees: Vector3[] = [];
   private houses: Array<{ min: Vector3; max: Vector3 }> = [];
   /** Tone-mapping exposure the renderer should use underground. */
@@ -96,7 +103,8 @@ export class MoleGame {
     // what's down here: tree roots under the trees, stone foundations under the houses
     for (const s of d.harbor.solids) {
       if (s.name === 'tree') this.trees.push(s.min.clone().add(s.max).multiplyScalar(0.5));
-      if (s.name.startsWith('oldtown ')) this.houses.push({ min: s.min, max: s.max });
+      // stone foundations, except Kessler Pawn's: Biscuit's cellar is under it, open from every side
+      if (s.name.startsWith('oldtown ') && !(CELLAR.x > s.min.x && CELLAR.x < s.max.x && CELLAR.z > s.min.z && CELLAR.z < s.max.z)) this.houses.push({ min: s.min, max: s.max });
     }
     this.buildHome();
     this.buildCellar();
@@ -105,12 +113,17 @@ export class MoleGame {
     this.soil.load(j.tunnels);
     if (!j.tunnels.length) this.firstDig();
     // camera trail: back along the heading while that's open tunnel, else stay on the mole
+    // walk back along the tunnel, bending with it, so the camera starts behind the mole
     const backDir = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    let lastOpen = this.pos.clone();
-    for (let i = 0; i < 40; i++) {
-      const p = this.pos.clone().addScaledVector(backDir, i * 0.03);
-      if (this.soil.open(p, 0.03)) lastOpen = p;
-      this.trail.push(lastOpen.clone());
+    const cur = this.pos.clone(), tryDir = new Vector3();
+    this.trail.push(cur.clone());
+    for (let i = 1; i < 40; i++) {
+      for (const a of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]) {
+        tryDir.copy(backDir).applyAxisAngle(UP, a);
+        const p = cur.clone().addScaledVector(tryDir, 0.03);
+        if (this.soil.open(p, 0.03)) { cur.copy(p); backDir.copy(tryDir); break; }
+      }
+      this.trail.push(cur.clone());
     }
     d.camera.position.copy(this.trail[20]).add(new Vector3(0, 0.1, 0));
     if (!this.soil.open(d.camera.position, 0.02)) d.camera.position.copy(this.trail[20]);
@@ -133,6 +146,12 @@ export class MoleGame {
     for (const g of this.glows) { this.d.scene.remove(g.sprite); if (g.mesh) this.d.scene.remove(g.mesh); }
     this.glows = [];
     this.soil.dispose();
+    this.mole.dispose();
+    const mats = new Set<any>();
+    this.props.traverse((o: any) => { if (o.isMesh) { o.geometry.dispose(); mats.add(o.material); } });
+    for (const m of mats) m.dispose();
+    for (const m of Object.values(this.glowMats)) m.dispose();
+    this.wormMat?.dispose(); this.wormGeo?.dispose();
     this.hud.remove();
     this.sell?.root.remove();
     document.body.classList.remove('mole');
@@ -142,6 +161,7 @@ export class MoleGame {
 
   /** Store position and tunnels in the journey before a save. */
   snapshot() {
+    if (this.fainting > 0) { this.j.hunger = Math.max(this.j.hunger, 50); this.j.pos = [HOME.x, HOME.y, HOME.z + 0.6]; this.j.tunnels = this.soil.save(); return; }
     this.j.pos = [this.pos.x, this.pos.y, this.pos.z];
     this.j.yaw = this.yaw;
     this.j.tunnels = this.soil.save();
@@ -157,21 +177,21 @@ export class MoleGame {
     for (let i = 0; i <= 6; i++) { const c = HOME.clone().add(new Vector3(0, 0, 0.7 + i * 0.12)); this.soil.carve(c, R); this.soil.carve(c.add(new Vector3(0, R * 0.6, 0)), R * 0.85); }
     // Biscuit's cellar: a little room of open space under the shop
     for (let x = -0.9; x <= 0.9; x += 0.3) for (let z = -1.2; z <= 1.2; z += 0.3) this.soil.carve(CELLAR.clone().add(new Vector3(x, 0.2, z)), 0.55, 0.03);
-    this.soil.flush();
+    this.soil.flush(true);
   }
 
   private buildHome() {
     // a nest of dry leaves and grass in the chamber, like a real mole's
     const leaf = new MeshStandardNodeMaterial({ roughness: 0.9, side: DoubleSide });
-    const n = 140;
+    const n = 240;
     const leaves = new InstancedMesh(new SphereGeometry(1, 8, 4), leaf, n);
     const m = new Matrix4(), q = new Quaternion(), e = new Euler(), sc = new Vector3(), p = new Vector3();
-    const cols = [new Color(0x6b4a26), new Color(0x8a6a3a), new Color(0x4d3a22), new Color(0x9a8450)];
+    const cols = [new Color(0x4a3520), new Color(0x5e4a2c), new Color(0x3a2b1a), new Color(0x6a5c3a), new Color(0x2f2416)];
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.55;
-      p.set(HOME.x + Math.cos(a) * r, HOME.y - 0.62 + Math.random() * 0.1 + r * r * 0.55, HOME.z + Math.sin(a) * r);
+      p.set(HOME.x + Math.cos(a) * r, HOME.y - 0.71 + Math.random() * 0.05 + r * r * 0.5, HOME.z + Math.sin(a) * r);
       e.set((Math.random() - 0.5) * 0.8, Math.random() * 6.3, (Math.random() - 0.5) * 0.8);
-      sc.set(0.03 + Math.random() * 0.02, 0.004, 0.018 + Math.random() * 0.012);
+      sc.set(0.018 + Math.random() * 0.016, 0.003, 0.01 + Math.random() * 0.008);
       leaves.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
       leaves.setColorAt(i, cols[i % cols.length]);
     }
@@ -212,15 +232,21 @@ export class MoleGame {
   }
 
   // ------------------------------------------------------------------ worms and finds
+  private glowMats: Partial<Record<'worm' | 'find', SpriteNodeMaterial>> = {};
   private glowSprite(kind: 'worm' | 'find') {
+    const s = new Sprite(this.glowMats[kind] ??= this.glowMat(kind));
+    s.renderOrder = 9;
+    s.scale.setScalar(kind === 'worm' ? 0.35 : 0.5);
+    return s;
+  }
+  private glowMat(kind: 'worm' | 'find') {
     const m = new SpriteNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: AdditiveBlending, fog: false });
     const r = uv().sub(0.5).length();
     const c = kind === 'worm' ? vec3(1.0, 0.45, 0.55) : vec3(1.0, 0.8, 0.35);
     m.colorNode = c.mul(smoothstep(0.5, 0.0, r).pow(2)).mul(this.uSenseA.mul(0.85).add(0.15)).mul(sin(time.mul(kind === 'worm' ? 4 : 2)).mul(0.15).add(0.85));
-    const s = new Sprite(m);
-    s.renderOrder = 9;
-    s.scale.setScalar(kind === 'worm' ? 0.35 : 0.5);
-    return s;
+    // additive: write nothing into the normal / velocity targets, or the AO draws a dark box around it
+    m.mrtNode = mrt({ normal: vec4(0), velocity: vec4(0), metalrough: vec2(0) });
+    return m;
   }
 
   private spawnAround(initial = false) {
@@ -246,11 +272,32 @@ export class MoleGame {
   }
 
   private wormMat: MeshStandardNodeMaterial | null = null;
+  private wormGeo: TubeGeometry | null = null;
   private wormMesh(p: Vector3) {
-    this.wormMat ??= new MeshStandardNodeMaterial({ color: 0xc8707a, roughness: 0.35 });
-    const g = new Group();
-    for (let i = 0; i < 7; i++) { const s = new Mesh(new SphereGeometry(0.018, 8, 6), this.wormMat); s.position.set(Math.sin(i * 0.8) * 0.03, Math.cos(i * 0.5) * 0.01, i * 0.022 - 0.07); g.add(s); }
-    const band = new Mesh(new TorusGeometry(0.019, 0.006, 6, 10), new MeshStandardNodeMaterial({ color: 0xd88a8a, roughness: 0.4 })); band.position.z = -0.02; g.add(band);
+    if (!this.wormGeo) {
+      // an earthworm: one tapered tube along a lazy S, with ring segments and a pale saddle (clitellum)
+      const pts = [0, 1, 2, 3, 4, 5, 6].map((i) => new Vector3(Math.sin(i * 0.9) * 0.025, Math.sin(i * 0.5) * 0.006, i * 0.024 - 0.072));
+      const g = new TubeGeometry(new CatmullRomCurve3(pts), 40, 0.0075, 8, false);
+      const pos = g.attributes.position, uvA = g.attributes.uv, n = new Vector3(), c = new Vector3();
+      const curve = new CatmullRomCurve3(pts);
+      for (let i = 0; i < pos.count; i++) {
+        const t = uvA.getX(i);
+        curve.getPointAt(t, c);
+        n.fromBufferAttribute(pos, i).sub(c);
+        const taper = Math.min(1, t * 8, (1 - t) * 5) * 0.6 + 0.4;
+        n.multiplyScalar(taper);
+        pos.setXYZ(i, c.x + n.x, c.y + n.y, c.z + n.z);
+      }
+      g.computeVertexNormals();
+      this.wormGeo = g;
+      const m = new MeshStandardNodeMaterial({ roughness: 0.3 });
+      const t = uv().x;
+      const rings = smoothstep(0.35, 0.5, fract(t.mul(70)).sub(0.5).abs()).mul(0.25);
+      const saddle = smoothstep(0.26, 0.3, t).mul(smoothstep(0.42, 0.38, t));
+      m.colorNode = mix(vec3(0.42, 0.13, 0.14), vec3(0.6, 0.27, 0.25), saddle).mul(float(1).sub(rings));
+      this.wormMat = m;
+    }
+    const g = new Mesh(this.wormGeo, this.wormMat!);
     g.position.copy(p); g.rotation.y = Math.random() * 6;
     this.d.scene.add(g);
     return g;
@@ -309,9 +356,11 @@ export class MoleGame {
           const k = this.hardness(head) * (1 + this.j.upgrades.claws * 0.35);
           const step = Math.min(0.06, 0.75 * k * dt);
           const c = this.pos.clone().addScaledVector(fwd, 0.2);
-          this.soil.carve(c, R, 0.14);
-          // a little headroom over the back: real runs are rounder, but the camera needs to see over the mole
-          this.soil.carve(c.add(new Vector3(0, R * 0.6, 0)), R * 0.85, 0.12);
+          const a = this.lastCarve && this.lastCarve.distanceTo(c) < 0.3 ? this.lastCarve : c;
+          this.soil.carveCapsule(a, c, R, 0.14);
+          // headroom over the back (an egg-shaped run) so the camera can look down along the mole
+          this.soil.carveCapsule(a.clone().add(UP_H), c.clone().add(UP_H), R * 0.85, 0.12);
+          this.lastCarve = c;
           this.pos.addScaledVector(fwd, step);
           this.dug += step;
           j.story.dug = (j.story.dug ?? 0) + step;
@@ -326,13 +375,28 @@ export class MoleGame {
     if (!this.soil.open(this.pos, 0.02)) {
       for (const t of this.trail) if (this.soil.open(t, 0.05)) { this.pos.lerp(t, Math.min(1, dt * 6)); break; }
     }
+    // gravity: in chambers and down shafts the mole drops onto the floor (only when not digging)
+    if (!digging) {
+      this.lastCarve = null;
+      let floor = this.pos.y;
+      const q = this.pos.clone();
+      for (let k = 0; k < 40; k++) { q.y -= 0.02; if (!this.soil.open(q)) break; floor = q.y; }
+      const want = floor - 0.01 + R;
+      if (this.pos.y > want + 0.02) this.pos.y = Math.max(want, this.pos.y - 1.6 * dt);
+    }
     this.toastCD -= dt;
     // hunger
     const hungerMax = 100 + j.upgrades.belly * 40;
     j.hunger = Math.max(0, j.hunger - (0.28 + digging * 0.5) * dt);
     if (j.hunger <= 0) { this.startFaint(); return null; }
     // sense
-    this.sense = MathUtils.damp(this.sense, inp.dive ? 1 : 0, 6, dt);
+    // Sense: a tap toggles it (one thumb steers, the other digs), a hold works too
+    if (inp.dive && !this.diveWas) { this.senseOn = !this.senseOn; this.senseT = 0; }
+    if (inp.dive) this.senseT += dt;
+    if (!inp.dive && this.diveWas && this.senseT > 0.45) this.senseOn = false;
+    this.diveWas = inp.dive;
+    this.d.input.setPressed('dive', this.senseOn);
+    this.sense = MathUtils.damp(this.sense, this.senseOn ? 1 : 0, 6, dt);
     this.uSenseA.value = this.sense;
     this.soil.uSense.value = this.sense;
     this.senseLight.intensity = this.sense * 1.4;
@@ -364,6 +428,8 @@ export class MoleGame {
         this.checkChapter();
       } else if (dd > 30) this.removeGlow(g);
     }
+    const dm = Math.floor(j.story.dug ?? 0);
+    if (dm !== this.dugShown) { this.dugShown = dm; if (j.chapter === 1 && dm <= 8) this.d.hud.goal(this.goal(), dm === 8); if (dm === 8) this.checkChapter(); }
     this.spawnCD -= dt;
     if (this.spawnCD <= 0) { this.spawnCD = 3; this.spawnAround(); }
     // trail for the camera, a point every few centimetres
@@ -373,7 +439,7 @@ export class MoleGame {
     this.mole.dig = MathUtils.damp(this.mole.dig, digging, 8, dt);
     this.mole.walk = MathUtils.damp(this.mole.walk, walking, 8, dt);
     this.mole.update(dt);
-    this.mole.root.position.copy(this.pos).add(new Vector3(0, -R * 0.82, 0));
+    this.mole.root.position.copy(this.pos).add(new Vector3(0, -R * 0.95, 0));
     this.mole.root.rotation.set(0, this.yaw, 0, 'YXZ');
     this.mole.root.rotateX(-this.pitch);
     this.camera(dt, fwd);
@@ -390,7 +456,7 @@ export class MoleGame {
     // ride the path the mole has already dug, up in the headroom, looking down over its back
     const cam = this.d.camera;
     const back = this.trail[Math.min(this.trail.length - 1, 20)];
-    const want = back.clone().add(new Vector3(0, 0.15, 0));
+    const want = back.clone().add(new Vector3(0, 0.2, 0));
     for (let k = 0; k < 4 && !this.soil.open(want, 0.04); k++) want.y -= 0.04;
     if (!this.soil.open(want, 0.02)) want.copy(back);
     cam.position.lerp(want, 1 - Math.exp(-dt * 7));
@@ -403,7 +469,8 @@ export class MoleGame {
     const look = this.pos.clone().addScaledVector(fwd, 0.45).add(new Vector3(0, 0.01, 0));
     cam.lookAt(look);
     if (Math.abs(cam.fov - 64) > 0.1) { cam.fov = 64; cam.updateProjectionMatrix(); }
-    this.light.position.copy(cam.position).addScaledVector(fwd, 0.12);
+    this.light.position.copy(cam.position).addScaledVector(fwd, 0.1).add(new Vector3(Math.cos(this.yaw) * 0.07, 0.03, -Math.sin(this.yaw) * 0.07));
+
     this.senseLight.position.copy(this.pos).addScaledVector(fwd, 0.3);
   }
 
@@ -444,7 +511,7 @@ export class MoleGame {
     if (j.chapter === 1) {
       if ((st.dug ?? 0) < 8) return `Hold Dig to tunnel. Drag to steer (${Math.floor(st.dug ?? 0)}/8 m)`;
       if ((st.worms ?? 0) < 5) return `Hold Sense to feel for worms, then dig to them (${st.worms ?? 0}/5)`;
-      if (!st.sold) return Object.keys(j.items).length ? "Sell a find at Biscuit's cellar, under the pawn shop (east)" : 'Dig up something shiny: gold glows when you Sense';
+      if (!st.sold) return Object.entries(j.items).some(([k, n]) => n > 0 && ITEMS[k]?.kind === 'valuable') ? "Sell a find at Biscuit's cellar, under the pawn shop (east)" : 'Dig up something shiny: gold glows when you Sense';
     }
     return 'Chapter 2 is on its way. Keep digging, eating and selling';
   }
@@ -493,7 +560,7 @@ export class MoleGame {
     s.show();
   }
 
-  private closeSell() {
+  closeSell() {
     this.sell?.hide();
     this.menuOpen = false;
     this.d.input.setVisible(true);
@@ -513,7 +580,7 @@ export class MoleGame {
     if (this.fainting > 2.5) {
       const j = this.j;
       // drop half of what you carried, rounded down
-      for (const k of Object.keys(j.items)) if (ITEMS[k]?.kind === 'valuable') j.items[k] = Math.ceil(j.items[k] / 2);
+      for (const k of Object.keys(j.items)) if (ITEMS[k]?.kind === 'valuable') j.items[k] = Math.floor(j.items[k] / 2);
       j.hunger = 50; j.stamina = 100;
       this.pos.copy(HOME).add(new Vector3(0, 0, 0.6));
       this.yaw = Math.PI; this.pitch = 0;

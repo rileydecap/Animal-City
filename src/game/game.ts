@@ -328,6 +328,7 @@ export class Game {
     if (!this.mole) return;
     this.mole.dispose();
     this.mole = null;
+    this.input.setPressed('dive', false);
     this.flight.body.visible = true;
     this.village.root.visible = true;
     this.biscuit.group.visible = true;
@@ -356,6 +357,7 @@ export class Game {
 
   pause() {
     if (this.state !== 'play') return;
+    if (this.mole?.menuOpen) this.mole.closeSell();
     if (this.cine >= 0) return;
     this.state = 'paused';
     this.input.setVisible(false);

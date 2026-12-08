@@ -86,8 +86,8 @@ export class Mole {
       this.feet.push(foot);
     }
     // stubby tail, carried up
-    this.tail = new Mesh(new CapsuleGeometry(0.006, 0.02, 4, 6), skin);
-    this.tail.position.set(0, 0.085, -0.205); this.tail.rotation.x = -0.9;
+    this.tail = new Mesh(new CapsuleGeometry(0.005, 0.022, 4, 6), fur); // hairy, the same velvet as the body
+    this.tail.position.set(0, 0.07, -0.2); this.tail.rotation.x = -0.5;
     this.root.add(this.tail);
     this.root.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
@@ -107,5 +107,11 @@ export class Mole {
     this.body.position.y = Math.abs(Math.sin(t * 9)) * 0.006 * w + Math.sin(t * 11) * 0.004 * d;
     this.body.rotation.z = Math.sin(t * 5.5) * 0.06 * d;
     this.tail.rotation.z = Math.sin(t * 6) * 0.3 * (w + d * 0.5);
+  }
+
+  dispose() {
+    const mats = new Set<any>();
+    this.root.traverse((o: any) => { if (o.isMesh) { o.geometry.dispose(); mats.add(o.material); } });
+    for (const m of mats) m.dispose();
   }
 }

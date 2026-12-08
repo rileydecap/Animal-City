@@ -116,6 +116,11 @@ export class Input {
     dv.textContent = second; dv.setAttribute('aria-label', second);
   }
 
+  /** Show a hold button as latched on (the mole's Sense toggle). */
+  setPressed(btn: 'flap' | 'dive', on: boolean) {
+    this.el.querySelector(`.${btn}`)!.classList.toggle('on', on);
+  }
+
   setVisible(v: boolean) { this.el.hidden = !v; this.enabled = v; this.clearQueued(); this.flapTouch = false; this.diveTouch = false; }
   clearQueued() { this.actionQueued = false; this.pauseQueued = false; }
   /** Pause key pressed while menus are open (consumes it). */
