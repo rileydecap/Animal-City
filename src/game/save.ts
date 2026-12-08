@@ -51,7 +51,7 @@ function openDB(): Promise<IDBDatabase | null> {
 
 async function idbGet<T>(key: string): Promise<T | undefined> {
   const db = await openDB();
-  if (!db) { const s = localStorage.getItem(`${DB}.${key}`); return s ? JSON.parse(s) : undefined; }
+  if (!db) { try { const s = localStorage.getItem(`${DB}.${key}`); return s ? JSON.parse(s) : undefined; } catch { return undefined; } }
   return new Promise((res) => {
     const tx = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
     tx.onsuccess = () => res(tx.result as T);
@@ -61,7 +61,7 @@ async function idbGet<T>(key: string): Promise<T | undefined> {
 
 async function idbSet(key: string, value: unknown) {
   const db = await openDB();
-  if (!db) { localStorage.setItem(`${DB}.${key}`, JSON.stringify(value)); return; }
+  if (!db) { try { localStorage.setItem(`${DB}.${key}`, JSON.stringify(value)); } catch { /* storage unavailable */ } return; }
   await new Promise<void>((res) => {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(value, key);

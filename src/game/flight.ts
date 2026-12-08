@@ -47,6 +47,7 @@ export class Flight {
   private flapAmt = 0;
   private modeT = 0;
   private flapReleased = true;
+  private land: { from: Vector3; to: Vector3; on: Solid; q: 'soft' | 'ok' | 'hard'; t: number; yaw: number } | null = null;
   private lastBeat = 0;
   private q = new Quaternion();
   private e = new Euler(0, 0, 0, 'YXZ');
@@ -85,6 +86,7 @@ export class Flight {
   update(dt: number, inp: InputState) {
     this.modeT += dt;
     if (this.mode === 'perched') return this.updatePerched(dt, inp);
+    if (this.mode === 'landing') return this.updateLanding(dt);
     if (this.mode === 'swimming') return this.updateSwimming(dt, inp);
 
     const st = this.stats;
@@ -145,6 +147,29 @@ export class Flight {
     const fold = diving ? 0.62 : takeoff ? 0.05 : 0;
     this.pelican.updateFlight(dt, { fold, flap, legs: takeoff ? 1 - this.modeT : ground > 0.6 && this.speed < 8 ? 0.8 : 0, pouch: 0, lookYaw: -inp.steerX * 0.35 });
     this.sync(dt);
+  }
+
+  private updateLanding(dt: number) {
+    const L = this.land!;
+    L.t += dt;
+    const k = Math.min(1, L.t / 0.45);
+    const e = 1 - Math.pow(1 - k, 3);
+    this.pos.lerpVectors(L.from, L.to.clone().add(new Vector3(0, 0.24, 0)), e);
+    this.pos.y += Math.sin(k * Math.PI) * 0.12;
+    this.speed *= Math.exp(-dt * 6);
+    this.pitch = MathUtils.damp(this.pitch, 0, 8, dt);
+    this.bank = MathUtils.damp(this.bank, 0, 8, dt);
+    // wings cupped and beating back to brake, body tipped up
+    const flap = Math.sin(L.t * 18) * 0.5 * (1 - k) + 0.35;
+    this.pelican.updateFlight(dt, { fold: k * k * 0.6, flap, legs: 1, pouch: 0, lookYaw: 0 });
+    this.body.position.copy(this.pos);
+    this.e.set(-0.5 * Math.sin(k * Math.PI), this.yaw, 0);
+    this.body.quaternion.setFromEuler(this.e);
+    if (k >= 1) {
+      this.land = null;
+      this.perch(L.to, L.yaw, L.on);
+      this.ev.onLand?.(L.on, L.q);
+    }
   }
 
   private updatePerched(dt: number, inp: InputState) {
@@ -208,8 +233,14 @@ export class Flight {
         if (canLand) {
           const q = this.speed < 8 && descent < 2 ? 'soft' : descent < 3.2 ? 'ok' : 'hard';
           this.lastImpact = descent;
-          this.perch(new Vector3(p.x, top, p.z), this.yaw, s);
-          this.ev.onLand?.(s, q);
+          // flare: a short glide-in with wings cupped and feet forward, then settle
+          const to = new Vector3(p.x, top, p.z).addScaledVector(new Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), Math.min(0.9, this.speed * 0.06));
+          to.x = MathUtils.clamp(to.x, s.min.x + 0.15, s.max.x - 0.15);
+          to.z = MathUtils.clamp(to.z, s.min.z + 0.15, s.max.z - 0.15);
+          to.y = solidTop(s, to.x);
+          this.land = { from: p.clone(), to, on: s, q, t: 0, yaw: this.yaw };
+          this.mode = 'landing';
+          this.modeT = 0;
           return;
         }
         if (this.mode === 'takeoff') { p.y = top + 0.26; continue; }
