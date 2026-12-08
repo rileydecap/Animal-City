@@ -3,11 +3,11 @@
 // Procedural, realistic proportions, natural colours. Each returns a Group
 // (feet at y=0, facing +z) and an `anim(t, mood)` to make them breathe, look and hop.
 import {
-  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, InstancedMesh, Object3D, MeshStandardNodeMaterial, Color, Vector3, CapsuleGeometry,
+  Group, Mesh, SphereGeometry, ConeGeometry, CylinderGeometry, InstancedMesh, Object3D, MeshStandardNodeMaterial, Color, Vector3, CapsuleGeometry, TorusGeometry, LatheGeometry, TubeGeometry, CatmullRomCurve3, Vector2,
 } from 'three/webgpu';
-import { mx_noise_float, positionLocal, float, mix, color } from 'three/tsl';
+import { mx_noise_float, positionLocal, float, mix, color, sin, atan, smoothstep } from 'three/tsl';
 
-export type CritterKind = 'hedgehog' | 'squirrel' | 'frog' | 'mouse';
+export type CritterKind = 'hedgehog' | 'squirrel' | 'frog' | 'mouse' | 'cat';
 export interface Critter { group: Group; kind: CritterKind; anim(t: number, excited: number): void; height: number }
 
 const fur = (base: number, dark: number, rough = 0.85) => {
@@ -193,8 +193,152 @@ function mouse(): Critter {
   };
 }
 
+/** A tube along a curve that tapers from r at the start to r*end at the tip. */
+function taperTube(curve: CatmullRomCurve3, r: number, end: number, mat) {
+  const seg = 28, rad = 8;
+  const geo = new TubeGeometry(curve, seg, r, rad, false);
+  const pos = geo.attributes.position, v = new Vector3();
+  for (let i = 0; i <= seg; i++) {
+    const c = curve.getPointAt(i / seg), k = 1 - (1 - end) * Math.pow(i / seg, 1.3);
+    for (let j = 0; j <= rad; j++) {
+      const idx = i * (rad + 1) + j;
+      v.fromBufferAttribute(pos, idx).sub(c).multiplyScalar(k).add(c);
+      pos.setXYZ(idx, v.x, v.y, v.z);
+    }
+  }
+  geo.computeVertexNormals();
+  return new Mesh(geo, mat);
+}
+
+/** Biscuit: an old, heavy-set tabby sitting upright with her tail curled round her paws. */
+function cat(): Critter {
+  const g = new Group();
+  // mackerel tabby: bands that wrap the body and break up, a dark spine line,
+  // and a cream bib that fades in on the chest (all in one material, no seams)
+  const p = positionLocal;
+  const n = mx_noise_float(p.mul(70)).mul(0.5).add(0.5);
+  const warp = mx_noise_float(p.mul(14)).mul(2.6);
+  const ang = atan(p.x, p.z.negate());
+  const bands = sin(p.y.mul(105).add(ang.abs().mul(2.2)).add(warp)).mul(0.5).add(0.5);
+  const broken = smoothstep(0.35, 0.75, mx_noise_float(p.mul(30)).mul(0.5).add(0.5));
+  const spine = smoothstep(0.45, 0.1, ang.abs()).mul(0.8);
+  const dark = bands.pow(2.5).mul(broken.mul(0.5).add(0.5)).max(spine);
+  const base = mix(color(0x9a6a40), color(0x6f4c2f), n.mul(0.6));
+  const tabbyCol = mix(base, color(0x22180f), dark.mul(0.92));
+  const bib = smoothstep(0.055, 0.1, p.z).mul(smoothstep(0.065, 0.025, p.x.abs())).mul(smoothstep(0.26, 0.19, p.y)).mul(smoothstep(0.04, 0.09, p.y));
+  const creamCol = mix(color(0xb9a88f), color(0xeee2cc), n.mul(0.6).add(0.4));
+  const tabby = new MeshStandardNodeMaterial({ roughness: 0.92 });
+  tabby.colorNode = mix(tabbyCol, creamCol, bib);
+  const plainTabby = new MeshStandardNodeMaterial({ roughness: 0.92 });
+  plainTabby.colorNode = mix(base, color(0x22180f), bands.pow(2.5).mul(broken.mul(0.4).add(0.6)).mul(0.9));
+  const cream = fur(0xeee2cc, 0xb9a88f);
+
+  // body: a lathe in the shape of a sitting cat, wide at the haunches
+  const prof = [[0, 0], [0.085, 0.004], [0.118, 0.03], [0.124, 0.075], [0.112, 0.13], [0.092, 0.18], [0.072, 0.225], [0.058, 0.26], [0.04, 0.285], [0, 0.298]]
+    .map(([r, y]) => new Vector2(r, y));
+  const body = new Mesh(new LatheGeometry(prof, 28), tabby);
+  body.scale.set(0.95, 1, 1.12);
+  body.position.set(0, 0, -0.02);
+  g.add(body);
+  // haunches bulging at the sides
+  for (const sd of [-1, 1]) {
+    const h = new Mesh(new SphereGeometry(0.075, 18, 14), plainTabby);
+    h.scale.set(0.75, 0.85, 1.25);
+    h.position.set(sd * 0.075, 0.06, -0.035);
+    g.add(h);
+    // front legs straight down from the chest to the paws
+    const leg = new Mesh(new CapsuleGeometry(0.019, 0.12, 4, 10), cream);
+    leg.position.set(sd * 0.034, 0.075, 0.075);
+    leg.rotation.x = -0.12;
+    g.add(leg);
+    const paw = new Mesh(new SphereGeometry(0.024, 12, 8), cream);
+    paw.scale.set(1, 0.6, 1.35);
+    paw.position.set(sd * 0.036, 0.013, 0.09);
+    g.add(paw);
+  }
+  const head = new Group();
+  head.position.set(0, 0.3, 0.035);
+  const skull = new Mesh(new SphereGeometry(0.066, 24, 18), plainTabby);
+  skull.scale.set(1.15, 0.92, 1);
+  head.add(skull);
+  // jowls: old toms and queens get broad cheeks
+  for (const sd of [-1, 1]) {
+    const cheek = new Mesh(new SphereGeometry(0.03, 14, 10), cream);
+    cheek.scale.set(1.2, 0.85, 0.9);
+    cheek.position.set(sd * 0.03, -0.024, 0.04);
+    head.add(cheek);
+  }
+  const muzzle = new Mesh(new SphereGeometry(0.026, 14, 10), cream);
+  muzzle.scale.set(1.2, 0.75, 0.9);
+  muzzle.position.set(0, -0.022, 0.058);
+  head.add(muzzle);
+  const nose = new Mesh(new SphereGeometry(0.0075, 8, 6), plain(0xa85f56, 0.4));
+  nose.scale.set(1.3, 0.8, 0.8);
+  nose.position.set(0, -0.008, 0.08);
+  head.add(nose);
+  const earM = plain(0xc79a8a, 0.8);
+  const whiskM = plain(0xf2efe6, 0.4);
+  for (const sd of [-1, 1]) {
+    const ear = new Group();
+    ear.position.set(sd * 0.04, 0.05, -0.008);
+    ear.rotation.set(-0.15, sd * 0.25, sd * -0.3);
+    const outerE = new Mesh(new ConeGeometry(0.03, 0.058, 12), plainTabby);
+    outerE.scale.z = 0.45;
+    ear.add(outerE);
+    const inner = new Mesh(new ConeGeometry(0.021, 0.042, 10), earM);
+    inner.scale.z = 0.3;
+    inner.position.set(0, -0.004, 0.007);
+    ear.add(inner);
+    head.add(ear);
+    // half-closed eyes: green iris under a heavy lid, she's seen it all
+    const eye = new Mesh(new SphereGeometry(0.0125, 12, 8), plain(0x9aa53a, 0.08));
+    eye.scale.set(1.2, 0.6, 0.6);
+    eye.position.set(sd * 0.027, 0.006, 0.056);
+    head.add(eye);
+    const pupil = new Mesh(new SphereGeometry(0.004, 8, 6), eyeMat());
+    pupil.scale.set(0.5, 1.3, 0.5);
+    pupil.position.set(sd * 0.027, 0.005, 0.063);
+    head.add(pupil);
+    const lid = new Mesh(new SphereGeometry(0.0142, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), plainTabby);
+    lid.scale.set(1.25, 0.72, 0.75);
+    lid.rotation.x = 0.35;
+    lid.position.set(sd * 0.027, 0.004, 0.056);
+    head.add(lid);
+    // whiskers rooted in the muzzle, fanning out and drooping
+    for (let w = 0; w < 4; w++) {
+      const piv = new Group();
+      piv.position.set(sd * 0.022, -0.024 - w * 0.003, 0.07);
+      piv.rotation.set(0.1 + w * 0.08, sd * (0.25 + w * 0.06), sd * (-0.05 - w * 0.07));
+      const wh = new Mesh(new CylinderGeometry(0.0004, 0.0008, 0.085, 3), whiskM);
+      wh.rotation.z = Math.PI / 2;
+      wh.position.x = sd * 0.0425;
+      piv.add(wh);
+      head.add(piv);
+    }
+  }
+  g.add(head);
+  // tail: from behind, round the side on the ground, tip over the front paws
+  const tail = new Group();
+  const curve = new CatmullRomCurve3([
+    new Vector3(0, 0.02, -0.13), new Vector3(0.1, 0.016, -0.11), new Vector3(0.14, 0.016, -0.01),
+    new Vector3(0.11, 0.018, 0.09), new Vector3(0.04, 0.03, 0.13), new Vector3(-0.03, 0.035, 0.12),
+  ]);
+  tail.add(taperTube(curve, 0.022, 0.55, plainTabby));
+  g.add(tail);
+  return {
+    group: g, kind: 'cat', height: 0.38,
+    anim(t, ex) {
+      head.rotation.y = Math.sin(t * 0.4) * 0.35 * (1 - ex * 0.5);
+      head.rotation.z = Math.sin(t * 0.23) * 0.05;
+      head.rotation.x = -0.1 * ex;
+      tail.rotation.y = Math.sin(t * 1.7) * 0.05 * (1 + ex);
+      body.scale.x = 0.95 + Math.sin(t * 1.6) * 0.008;
+    },
+  };
+}
+
 export function makeCritter(kind: CritterKind): Critter {
-  const c = kind === 'hedgehog' ? hedgehog() : kind === 'squirrel' ? squirrel() : kind === 'frog' ? frog() : mouse();
+  const c = kind === 'hedgehog' ? hedgehog() : kind === 'squirrel' ? squirrel() : kind === 'frog' ? frog() : kind === 'cat' ? cat() : mouse();
   c.group.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   // anims move the inner group (hops), the outer one is placed in the world
   const outer = new Group();
