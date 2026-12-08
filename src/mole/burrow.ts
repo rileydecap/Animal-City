@@ -27,6 +27,8 @@ export class Burrow {
   readonly cart = new Group();
   private mats: any[] = [];
   private t = 0;
+  /** Which end the cart waits at: 0 nest, 1 sewer. */
+  cartAt = 0;
 
   constructor(private soil: Soil, private home: Vector3) {
     const H = home;
@@ -201,7 +203,7 @@ export class Burrow {
       const leaf = this.mat(new MeshStandardNodeMaterial({ roughness: 0.9, side: DoubleSide }));
       const N = 3 * 70, leaves = new InstancedMesh(new SphereGeometry(1, 8, 4), leaf, N);
       const m = new Matrix4(), q = new Quaternion(), e = new Euler(), s = new Vector3(), p = new Vector3();
-      const cols = [new Color(0x4a3520), new Color(0x5e4a2c), new Color(0x3a2b1a), new Color(0x6a5c3a)];
+      const cols = [new Color(0x2e2114), new Color(0x3b2e1b), new Color(0x241a10), new Color(0x46391f)];
       let i = 0;
       for (const a of [-0.9, Math.PI / 2 + 0.2, Math.PI + 0.9]) {
         const bx = Q.x + Math.cos(a) * 0.72, bz = Q.z + Math.sin(a) * 0.62;
@@ -210,7 +212,7 @@ export class Burrow {
           const x = bx + Math.cos(aa) * r, z = bz + Math.sin(aa) * r;
           p.set(x, this.floorAt(x, Q.y + 0.4, z) + Math.random() * 0.03, z);
           e.set((Math.random() - 0.5) * 0.8, Math.random() * 6.3, (Math.random() - 0.5) * 0.8);
-          leaves.setMatrixAt(i, m.compose(p, q.setFromEuler(e), s.set(0.018 + Math.random() * 0.016, 0.003, 0.01 + Math.random() * 0.008)));
+          leaves.setMatrixAt(i, m.compose(p, q.setFromEuler(e), s.set(0.012 + Math.random() * 0.012, 0.0025, 0.007 + Math.random() * 0.006)));
           leaves.setColorAt(i, cols[i % 4]);
         }
       }
@@ -220,7 +222,7 @@ export class Burrow {
       // toothpick sleepers, two thin steel rails, and a sardine-tin cart on button wheels
       const a = this.railA, b = this.railB, dir = b.clone().sub(a), len = dir.length(); dir.normalize();
       const yaw = Math.atan2(dir.x, dir.z), pitch = Math.asin(dir.y);
-      const steel = this.mat(new MeshStandardNodeMaterial({ color: 0x8a8d92, roughness: 0.3, metalness: 1 }));
+      const steel = this.mat(new MeshStandardNodeMaterial({ color: 0x4a4744, roughness: 0.55, metalness: 0.8 }));
       const wood = this.mat(new MeshStandardNodeMaterial({ color: 0x8a6a44, roughness: 0.85 }));
       const floorY = -R * 1.15 + 0.012;
       for (const sd of [-0.045, 0.045]) {
@@ -244,7 +246,7 @@ export class Burrow {
       for (const [x, z] of [[-0.045, -0.08], [0.045, -0.08], [-0.045, 0.08], [0.045, 0.08]]) {
         const w = new Mesh(new CylinderGeometry(0.018, 0.018, 0.006, 14), brass); w.rotation.z = Math.PI / 2; w.position.set(x * 1.1, 0.02, z); this.cart.add(w);
       }
-      this.cart.position.copy(a).add(new Vector3(0, floorY + 0.012, 0));
+      this.cart.position.copy(this.cartAt ? b : a).add(new Vector3(0, floorY + 0.012, 0));
       this.cart.rotation.set(-pitch, yaw, 0, 'YXZ');
       this.root.add(this.cart);
     }
@@ -298,6 +300,7 @@ export class Burrow {
         if (c) { this.root.remove(c.m.root); c.m.dispose(); }
         c = { m: new Mole({ shade: d.shade }), d, t: i * 1.7 };
         c.m.root.scale.setScalar(1.05);
+        c.m.root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
         this.crew[i] = c; this.root.add(c.m.root);
       }
       c.d = d;

@@ -165,6 +165,7 @@ export class MoleGame {
     st.rep ??= (st.stolen ?? 0) * 8 + (st.biscuit ?? 0) * 2 + (st.mkt ? 40 : 0) + (st.duke ? 60 : 0);
     st.shift ??= Math.floor(j.playtime / SHIFT);
     this.burrow = new Burrow(this.soil, HOME);
+    this.burrow.cartAt = st.cartAt ?? 0;
     d.scene.add(this.burrow.root, this.burrow.lightRoot);
     this.applyUpgrades();
     // camera trail: back along the heading while that's open tunnel, else stay on the mole
@@ -250,15 +251,15 @@ export class MoleGame {
   private buildHome() {
     // a nest of dry leaves and grass in the chamber, like a real mole's
     const leaf = new MeshStandardNodeMaterial({ roughness: 0.9, side: DoubleSide });
-    const n = 240;
+    const n = 420;
     const leaves = new InstancedMesh(new SphereGeometry(1, 8, 4), leaf, n);
     const m = new Matrix4(), q = new Quaternion(), e = new Euler(), sc = new Vector3(), p = new Vector3();
-    const cols = [new Color(0x4a3520), new Color(0x5e4a2c), new Color(0x3a2b1a), new Color(0x6a5c3a), new Color(0x2f2416)];
+    const cols = [new Color(0x2e2114), new Color(0x3b2e1b), new Color(0x241a10), new Color(0x46391f), new Color(0x1d160d), new Color(0x2f2a14)];
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.55;
       p.set(HOME.x + Math.cos(a) * r, HOME.y - 0.71 + Math.random() * 0.05 + r * r * 0.5, HOME.z + Math.sin(a) * r);
       e.set((Math.random() - 0.5) * 0.8, Math.random() * 6.3, (Math.random() - 0.5) * 0.8);
-      sc.set(0.018 + Math.random() * 0.016, 0.003, 0.01 + Math.random() * 0.008);
+      sc.set(0.012 + Math.random() * 0.012, 0.0025, 0.007 + Math.random() * 0.006);
       leaves.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
       leaves.setColorAt(i, cols[i % cols.length]);
     }
@@ -403,6 +404,7 @@ export class MoleGame {
     const j = this.j, inp = this.d.input.state;
     j.playtime += dt;
     this.tickCrew();
+    if (j.chapter === 3 && j.crew.length && !this.menuOpen && Math.floor(j.playtime) !== Math.floor(j.playtime - dt)) this.d.hud.goal(this.goal(), false);
     this.burrow.update(dt, this.pos);
     if (this.fainting > 0) { this.updateFaint(dt); return null; }
     this.market.tick(dt);
@@ -497,7 +499,7 @@ export class MoleGame {
             j.story.stored = (j.story.stored ?? 0) + 1;
             this.burrow.setPantry(j.story.pantry);
             this.d.hud.toast(`Saved a worm for the pantry (${j.story.pantry}/${this.pantryCap()})`);
-            if (j.chapter === 3) this.d.hud.goal(this.goal());
+            if (j.chapter === 3) { this.d.hud.goal(this.goal()); this.checkChapter(); }
           } else {
             j.hunger = Math.min(hungerMax, j.hunger + 14);
             j.story.worms = (j.story.worms ?? 0) + 1;
@@ -619,7 +621,7 @@ export class MoleGame {
         return `Eat from the pantry (${st.pantry})`;
       }
       if (j.stamina < 95) {
-        if (pressed) { j.stamina = 100; if (j.upgrades.burrow >= 2) j.hunger = Math.min(hungerMax, j.hunger + 8); this.d.hud.toast(j.upgrades.burrow >= 2 ? 'A nap under the glow mushrooms' : 'A quick nap in the leaves'); this.d.save(); }
+        if (pressed) { j.stamina = 100; if (j.upgrades.burrow >= 2 && j.hunger < hungerMax * 0.5) j.hunger += 8; this.d.hud.toast(j.upgrades.burrow >= 2 ? 'A nap under the glow mushrooms' : 'A quick nap in the leaves'); this.d.save(); }
         return 'Nap in your nest';
       }
       if (j.crew.length && j.upgrades.burrow < 4) { if (pressed) this.openCrew(); return 'Crew board'; }
@@ -670,7 +672,7 @@ export class MoleGame {
     this.d.setSurface(true);
     this.market.root.visible = true;
     this.hole.visible = true;
-    this.soil.root.visible = false;
+    this.soil.root.visible = false; this.burrow.root.visible = false;
     for (const g of this.glows) { g.sprite.visible = false; if (g.mesh) g.mesh.visible = false; }
     for (const sp of this.stallGlows) sp.visible = false;
     this.light.intensity = 0; this.senseLight.intensity = 0;
@@ -707,7 +709,7 @@ export class MoleGame {
     this.d.setSurface(false);
     this.market.root.visible = false;
     this.hole.visible = false;
-    this.soil.root.visible = true;
+    this.soil.root.visible = true; this.burrow.root.visible = true;
     this.light.intensity = this.lampI();
     this.bars.noticed.parentElement!.parentElement!.hidden = true;
     this.pos.copy(u.under); this.yaw = u.underYaw; this.pitch = 0;
@@ -815,7 +817,7 @@ export class MoleGame {
     this.sewer.setBreach(breach);
     this.down = { under: this.pos.clone(), underYaw: this.yaw, breach, t: 0 };
     this.sewer.setActive(true);
-    this.soil.root.visible = false;
+    this.soil.root.visible = false; this.burrow.root.visible = false;
     for (const g of this.glows) { g.sprite.visible = false; if (g.mesh) g.mesh.visible = false; }
     for (const sp of [...this.stallGlows, ...this.waterGlows]) sp.visible = false;
     this.senseOn = false; this.d.input.setPressed('dive', false);
@@ -832,7 +834,7 @@ export class MoleGame {
     const u = this.down!;
     this.down = null;
     this.sewer.setActive(false);
-    this.soil.root.visible = true;
+    this.soil.root.visible = true; this.burrow.root.visible = true;
     this.d.input.setLabels('Dig', 'Sense');
     document.body.classList.remove('mole-away');
     this.light.intensity = this.lampI();
@@ -1085,6 +1087,7 @@ export class MoleGame {
     j.crew.push(c);
     j.story[`hired_${c.id}`] = 1;
     this.burrow.setCrew(j.crew);
+    this.d.compile?.();
     this.d.audio.play('levelup');
     this.d.hud.toast(`${c.name} signs on and heads off to dig under the square`);
     this.checkChapter();
@@ -1093,6 +1096,8 @@ export class MoleGame {
   // ------------------------------------------------------------------ rail cart
   private startRide(dir: 1 | -1) {
     this.ride = { t: dir > 0 ? 0 : 1, dir };
+    document.body.classList.add('mole-ride');
+    for (const g of this.glows) g.sprite.visible = false;
     this.d.audio.play('ui');
     this.d.hud.toast(dir > 0 ? 'Hold on to your hat' : 'Home we go');
   }
@@ -1114,11 +1119,15 @@ export class MoleGame {
     this.d.hud.update(dt, cam, { stamina: this.j.stamina, staminaMax: 100, heading: this.yaw, target: null, birdPos: this.pos });
     if ((r.dir > 0 && r.t >= 1) || (r.dir < 0 && r.t <= 0)) {
       this.ride = null;
+      document.body.classList.remove('mole-ride');
+      this.j.story.cartAt = r.dir > 0 ? 1 : 0;
       this.yaw = r.dir > 0 ? yaw : yaw + Math.PI; this.pitch = 0;
       this.pos.addScaledVector(fwd, 0.15);
       const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       this.trail = this.trail.map((_, i) => { const p = this.pos.clone().addScaledVector(back, i * 0.03); return this.soil.open(p, 0.03) ? p : this.pos.clone(); });
       this.d.audio.play('drop');
+      // the line ends at the sewer wall: straight through into the sewer
+      if (r.dir > 0) this.enterSewer(this.pos.clone().addScaledVector(fwd, 0.3));
     }
     return null;
   }
@@ -1189,7 +1198,7 @@ export class MoleGame {
       if (Object.keys(j.haul).length) return "Collect your crew's haul at the nest";
       return `Your digger is out under the square. The haul comes home when the shift ends (${(SHIFT - (j.playtime % SHIFT)) | 0} s)`;
     }
-    return 'Chapter 4 arrives in the next update. Grow the crew, dig the HQ, and keep selling';
+    return `Chapter 4 arrives in the next update. ${j.upgrades.burrow >= 4 ? 'Grow the crew and keep selling' : 'Grow the crew, dig the HQ and keep selling'}`;
   }
 
   private checkChapter() {

@@ -56,7 +56,7 @@ export function haul(d: Digger, tier: number, shift: number): string[] {
   if (d.trait === 'Night Owl' && shift % 2) n += 1;
   if (d.happy < 30) n *= 0.6;
   const out: string[] = [];
-  for (let i = 0; i < Math.floor(n); i++) out.push(rollFind(1 - Math.pow(Math.random(), 1 + nose * 0.12 + site.bias)));
+  for (let i = 0; i < Math.max(1, Math.floor(n)); i++) out.push(rollFind(1 - Math.pow(Math.random(), 1 + nose * 0.12 + site.bias)));
   return out;
 }
 

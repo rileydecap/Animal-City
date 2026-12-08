@@ -306,3 +306,6 @@ body.mole-away .tbtn.dive { display: none; }
 .molecrew .crewcard .sites button.on { background: var(--accent, #e8a33c); color: #1a1208; }
 .molecrew .crewcard .sites button.link { flex: 0 0 auto; }
 .molemarket h3 { margin: 16px 0 4px; }
+body.mole:has(.screen:not([hidden])) .hud-goal { visibility: hidden; }
+.molecrew .crewcard .sites button { min-height: 44px; }
+body.mole-ride .tbtn.dive, body.mole-ride .tbtn.flap { display: none; }
