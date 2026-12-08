@@ -21,6 +21,16 @@ export const QUAY_Z = -26; // front edge of the quay (north side of the harbour)
 
 export interface Boat { group: Group; base: Vector3; phase: number; yaw: number }
 
+/** Axis-aligned solid for flight collision. `land` marks a top you can perch on. */
+export interface Solid { min: Vector3; max: Vector3; name: string; land: boolean; roofH?: number }
+
+/** Top of a solid at x (pitched roofs slope down from a ridge that runs along z). */
+export function solidTop(s: Solid, x: number) {
+  if (!s.roofH) return s.max.y;
+  const cx = (s.min.x + s.max.x) / 2, hw = (s.max.x - s.min.x) / 2;
+  return s.max.y - s.roofH * Math.min(1, Math.abs(x - cx) / hw);
+}
+
 export class Harbor {
   readonly root = new Group();
   readonly boats: Boat[] = [];
@@ -28,7 +38,14 @@ export class Harbor {
   /** Where the pelican sits in the Phase 0 showcase: the top of an old piling. */
   readonly perch = new Vector3();
   readonly uNight = uniform(0);
+  /** Simple collision volumes for flight (buildings, quay, piers, pilings, boats). */
+  readonly solids: Solid[] = [];
+  /** Named landmarks for jobs and the compass. */
+  readonly places: Record<string, Vector3> = {};
   private rnd = mulberry32(7);
+  private solid(name: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, land = true) {
+    this.solids.push({ name, land, min: new Vector3(Math.min(x0, x1), y0, Math.min(z0, z1)), max: new Vector3(Math.max(x0, x1), y1, Math.max(z0, z1)) });
+  }
 
   constructor(private preset: Preset) {
     this.buildQuay();
@@ -48,6 +65,7 @@ export class Harbor {
   private buildQuay() {
     const stone = makePBR(Tex.stone(), { repeat: [0.45, 0.45], porosity: 0.35, puddles: true, tideBand: true });
     const W = 160, D = 40;
+    this.solid('quay', -W / 2, -4, QUAY_Z - D, W / 2, QUAY_Y, QUAY_Z);
     // sea wall: front face from below water to quay level; top is the street
     const wall = new Mesh(worldUV(new BoxGeometry(W, QUAY_Y + 4, D), 0.45, new Vector3(0, -(QUAY_Y + 4) / 2 + QUAY_Y, 0)), stone);
     wall.position.set(0, QUAY_Y - (QUAY_Y + 4) / 2, QUAY_Z - D / 2);
@@ -111,6 +129,8 @@ export class Harbor {
   private buildMainPier() {
     const x0 = 0, len = 46, width = 4.2;
     const z0 = QUAY_Z, z1 = QUAY_Z + len;
+    this.solid('main pier', x0 - width / 2, DECK_Y - 0.4, z0, x0 + width / 2, DECK_Y + 0.06, z1);
+    this.places['main pier end'] = new Vector3(x0, DECK_Y + 0.06, z1 - 1.5);
     const deckMat = makePBR(Tex.deck(), { repeat: [1, 1], porosity: 0.7, puddles: true });
     // deck slab: planks run across the pier; texture has 4 planks per 0.8 m tile
     const g = new BoxGeometry(width, 0.12, len);
@@ -165,6 +185,8 @@ export class Harbor {
     // couple of lone pilings standing out in the water. The village starts here.
     const x0 = 24, len = 30, width = 3.2;
     const z0 = QUAY_Z, z1 = QUAY_Z + len;
+    this.solid('old pier', x0 - width / 2, DECK_Y - 0.4, z0, x0 + width / 2, DECK_Y + 0.04, z1);
+    this.places['old pier'] = new Vector3(x0, DECK_Y + 0.04, z0 + 4);
     const r = this.rnd;
     const deckMat = makePBR(Tex.deck(), { repeat: [1, 1], porosity: 0.8, puddles: false, tint: 0x9a948a });
     const plankG = new BoxGeometry(width, 0.07, 0.19);
@@ -201,6 +223,10 @@ export class Harbor {
     // lone pilings past the end of the pier: classic pelican perches
     const lone: Array<[number, number, number]> = [[x0 - 1.4, z1 + 4.5, DECK_Y + 0.9], [x0 + 1.8, z1 + 7.5, DECK_Y + 0.4], [x0 - 0.2, z1 + 11, DECK_Y + 1.3]];
     for (const [x, z, y] of lone) spots.push([x, z, y, s++]);
+    lone.forEach(([x, z, y], i) => {
+      this.solid(`piling ${i + 1}`, x - 0.24, -3, z - 0.24, x + 0.24, y, z + 0.24);
+      this.places[`piling ${i + 1}`] = new Vector3(x, y, z);
+    });
     this.pilingField(spots, 0.21);
     this.perch.set(lone[0][0], lone[0][2], lone[0][1]);
     // A nest of sticks on the deck near the quay end (village v0: one sad nest)
@@ -290,6 +316,12 @@ export class Harbor {
       g.rotation.y = s.yaw;
       this.root.add(g);
       this.boats.push({ group: g, base: s.pos.clone(), phase: this.rnd() * 10, yaw: s.yaw });
+      {
+        const c = Math.abs(Math.cos(s.yaw)), sn = Math.abs(Math.sin(s.yaw));
+        const hx = (s.beam * c + s.len * sn) / 2, hz = (s.len * c + s.beam * sn) / 2;
+        this.solid(`boat ${this.boats.length}`, s.pos.x - hx, -1, s.pos.z - hz, s.pos.x + hx, 2.6, s.pos.z + hz);
+        this.places[`boat ${this.boats.length}`] = new Vector3(s.pos.x, 2.6, s.pos.z);
+      }
       // mooring lines to the pier
       const bow = new Vector3(0, 0.6, s.len * 0.42).applyAxisAngle(new Vector3(0, 1, 0), s.yaw).add(s.pos);
       const cleat = new Vector3(Math.sign(-s.pos.x || 1) * 0 + (s.pos.x < 0 ? -2.1 : 2.1), DECK_Y + 0.1, bow.z);
@@ -371,6 +403,9 @@ export class Harbor {
         for (const sx of [-0.55, 0.55]) trimGeo.push(placed(box(0.1, 1.6, 0.1, 1), [L.x + (c + 0.5) * (L.w / cols) - L.w / 2 + sx, y, zFront + 0.03]));
       }
       g.position.set(L.x, QUAY_Y, zFront - L.d / 2);
+      this.solid(L.market ? 'fish market' : `house ${L.x}`, L.x - L.w / 2 - 0.3, QUAY_Y, zFront - L.d - 0.4, L.x + L.w / 2 + 0.3, QUAY_Y + L.h + rh, zFront + 0.4);
+      this.solids[this.solids.length - 1].roofH = rh;
+      this.places[L.market ? 'fish market' : `roof ${L.x}`] = L.market ? new Vector3(L.x, QUAY_Y, zFront + 3) : new Vector3(L.x, QUAY_Y + L.h + rh, zFront - L.d / 2);
       this.root.add(g);
       if (L.market) this.buildMarketFront(L.x, zFront, L.w);
     }

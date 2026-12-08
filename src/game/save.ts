@@ -1,0 +1,117 @@
+// Saves: up to 3 Cities, each holding one journey per animal (design doc "Save system").
+// Stored as versioned JSON in IndexedDB, with the last 3 autosaves kept per journey.
+
+export type AnimalId = 'pelican' | 'mole' | 'dog';
+
+export interface PelicanJourney {
+  name: string;
+  look: { variant: number; accessory: 'none' | 'band' | 'bandana' };
+  coins: number;
+  earnedToday: number;
+  trust: number;              // trust points; levels at 0 / 25 / 70
+  upgrades: { wings: number; lungs: number; pouch: number; nest: number };
+  regulars: Record<string, { rides: number; met: boolean }>;
+  deliveries: number;
+  fish: number;               // fish carried to sell
+  tutorial: number;           // first-ride tutorial step (99 = done)
+  playtime: number;           // seconds
+  chapter: number;
+}
+
+export interface City {
+  id: number;
+  created: number;
+  flags: Record<string, boolean>;
+  journeys: Partial<Record<AnimalId, PelicanJourney>>;
+}
+
+export interface SaveRoot { version: 1; cities: City[]; last: { city: number; animal: AnimalId } | null }
+
+const DB = 'animal-city', STORE = 'saves', KEY = 'root';
+const empty = (): SaveRoot => ({ version: 1, cities: [], last: null });
+
+export function newPelican(name: string, variant = 0, accessory: PelicanJourney['look']['accessory'] = 'none'): PelicanJourney {
+  return {
+    name, look: { variant, accessory }, coins: 0, earnedToday: 0, trust: 0,
+    upgrades: { wings: 0, lungs: 0, pouch: 0, nest: 0 },
+    regulars: {}, deliveries: 0, fish: 0, tutorial: 0, playtime: 0, chapter: 1,
+  };
+}
+
+function openDB(): Promise<IDBDatabase | null> {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch { res(null); }
+  });
+}
+
+async function idbGet<T>(key: string): Promise<T | undefined> {
+  const db = await openDB();
+  if (!db) { const s = localStorage.getItem(`${DB}.${key}`); return s ? JSON.parse(s) : undefined; }
+  return new Promise((res) => {
+    const tx = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+    tx.onsuccess = () => res(tx.result as T);
+    tx.onerror = () => res(undefined);
+  });
+}
+
+async function idbSet(key: string, value: unknown) {
+  const db = await openDB();
+  if (!db) { localStorage.setItem(`${DB}.${key}`, JSON.stringify(value)); return; }
+  await new Promise<void>((res) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => res();
+    tx.onerror = () => res();
+  });
+}
+
+/** Upgrade older save shapes in place. */
+function migrate(root: any): SaveRoot {
+  if (!root || typeof root !== 'object' || !Array.isArray(root.cities)) return empty();
+  for (const c of root.cities) {
+    const p = c.journeys?.pelican;
+    if (p) {
+      const d = newPelican(p.name ?? 'Pelican');
+      c.journeys.pelican = { ...d, ...p, upgrades: { ...d.upgrades, ...(p.upgrades ?? {}) }, look: { ...d.look, ...(p.look ?? {}) } };
+    }
+  }
+  root.version = 1;
+  return root as SaveRoot;
+}
+
+export class SaveStore {
+  root: SaveRoot = empty();
+  private autoN = 0;
+
+  async load() {
+    this.root = migrate(await idbGet(KEY));
+    return this.root;
+  }
+
+  async write() {
+    await idbSet(KEY, this.root);
+  }
+
+  /** Autosave: writes the root and keeps a rolling copy of the last 3 states of this journey. */
+  async autosave(city: number, animal: AnimalId) {
+    this.root.last = { city, animal };
+    await this.write();
+    const j = this.root.cities[city]?.journeys[animal];
+    if (j) await idbSet(`auto.${city}.${animal}.${this.autoN++ % 3}`, { at: Date.now(), journey: j });
+  }
+
+  newCity(): number {
+    if (this.root.cities.length >= 3) throw new Error('You can have up to 3 Cities.');
+    const id = this.root.cities.length;
+    this.root.cities.push({ id, created: Date.now(), flags: {}, journeys: {} });
+    return id;
+  }
+
+  exportJSON() { return JSON.stringify(this.root, null, 2); }
+  async importJSON(text: string) { this.root = migrate(JSON.parse(text)); await this.write(); }
+}

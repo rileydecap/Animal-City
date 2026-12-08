@@ -5,7 +5,7 @@
 import {
   Group, Mesh, InstancedMesh, BufferGeometry, Float32BufferAttribute, InstancedBufferAttribute, PlaneGeometry,
   SphereGeometry, CylinderGeometry, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, Vector3, Matrix4, Quaternion,
-  CatmullRomCurve3, DoubleSide, Object3D, Color, MathUtils,
+  CatmullRomCurve3, DoubleSide, Object3D, Color, MathUtils, ConeGeometry,
 } from 'three/webgpu';
 import {
   Fn, attribute, uniform, float, vec2, vec3, vec4, mix, smoothstep, positionLocal, normalLocal, instanceIndex,
@@ -95,7 +95,15 @@ export class Pelican {
   readonly root = new Group();
   readonly pose: PelicanPose = { fold: 1, flap: 0, pouch: 0, headYaw: 0, headPitch: 0, breathe: 0 };
   readonly uPouch = uniform(0);
+  /** Plumage variant: body tint and how juvenile (brown-necked) the bird looks. */
+  readonly uBody = uniform(new Color(1, 1, 1));
+  readonly uYoung = uniform(0);
+  private accessories = new Group();
+  private band: Mesh | null = null;
   private head = new Group();
+  readonly legs: Group[] = [];
+  /** Pouch fullness from a passenger or fish (0..1); keeps the pouch bulged. */
+  carry = 0;
   private feathers: FeatherDef[] = [];
   private featherMesh!: InstancedMesh;
   private leadingEdge: Mesh[] = [];
@@ -121,10 +129,10 @@ export class Pelican {
   private plumageColor(s: any, a: any) {
     const top = cos(a.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5); // 1 on the back, 0 on the belly
     const neck = smoothstep(0.64, 0.74, s);
-    const body = mix(color(PAL.belly), color(PAL.back), smoothstep(0.3, 0.8, top));
+    const body = mix(color(PAL.belly), color(PAL.back), smoothstep(0.3, 0.8, top)).mul(this.uBody);
     // neck: white front, chestnut stripe down the back of the neck (breeding plumage)
     const hind = smoothstep(0.55, 0.8, top).mul(smoothstep(0.68, 0.78, s));
-    const neckCol = mix(color(PAL.foreneck), color(PAL.hindneck), hind);
+    const neckCol = mix(mix(color(PAL.foreneck), color(PAL.hindneck), hind), color(0x7a6e60), this.uYoung);
     let col = mix(body, neckCol, neck);
     col = mix(col, color(PAL.tail), smoothstep(0.1, 0.0, s));
     return col;
@@ -132,7 +140,7 @@ export class Pelican {
   /** Head colour: white face, pale yellow crown. */
   private headColor(s: any, a: any) {
     const top = cos(a.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5);
-    return mix(color(PAL.head), color(PAL.crown), smoothstep(0.6, 0.9, top).mul(smoothstep(0.1, 0.4, s)));
+    return mix(mix(color(PAL.head), color(PAL.crown), smoothstep(0.6, 0.9, top).mul(smoothstep(0.1, 0.4, s))), color(0x8a7c6a), this.uYoung);
   }
 
   private spine!: CatmullRomCurve3;
@@ -368,6 +376,7 @@ export class Pelican {
       wg.computeVertexNormals();
       g.add(new Mesh(wg, web));
       g.position.set(side * 0.07, -0.068, 0.06);
+      this.legs.push(g);
       this.root.add(g);
     }
   }
@@ -450,7 +459,7 @@ export class Pelican {
       const edgeAmt = smoothstep(0.35, 0.5, abs(uv().x.sub(0.5)));
       const top = mix(tint, edge, edgeAmt.mul(0.8));
       const c = select(frontFacing, top, mix(top, color(PAL.under), 0.55));
-      return c.mul(lum.mul(1.4).add(0.25)).mul(mix(float(1), float(0.6), uWetness));
+      return c.mul(this.uBody).mul(lum.mul(1.4).add(0.25)).mul(mix(float(1), float(0.6), uWetness));
     })();
     m.opacityNode = tex.a;
     m.roughnessNode = mix(float(0.7), float(0.35), uWetness);
@@ -564,6 +573,9 @@ export class Pelican {
   updateIdle(dt: number) {
     this.t += dt;
     const p = this.pose;
+    p.fold += (1 - p.fold) * (1 - Math.exp(-dt * 6));
+    p.flap *= Math.exp(-dt * 8);
+    for (const l of this.legs) { l.scale.setScalar(1); l.rotation.x = 0; }
     p.breathe = Math.sin(this.t * 1.6) * 0.5 + 0.5;
     if (this.t > this.nextLook) {
       this.lookTarget.yaw = (Math.random() - 0.5) * 1.4;
@@ -580,6 +592,52 @@ export class Pelican {
     this.apply();
   }
 
+  /** Natural colour variants and one small accessory (design doc: realism first). */
+  setLook(variant: number, accessory: 'none' | 'band' | 'bandana') {
+    const tints: Array<[number, number, number]> = [[1, 1, 1], [1.4, 1.34, 1.25], [0.68, 0.66, 0.64], [1.25, 1.15, 1.05]];
+    const tv = tints[variant] ?? tints[0];
+    this.uBody.value.setRGB(tv[0], tv[1], tv[2]);
+    this.uYoung.value = variant === 3 ? 1 : 0;
+    this.accessories.clear();
+    this.band?.removeFromParent();
+    this.band = null;
+    if (accessory === 'band' && this.legs[1]) {
+      this.band = new Mesh(new CylinderGeometry(0.017, 0.017, 0.022, 12, 1, true), new MeshStandardNodeMaterial({ color: 0xd8b02a, roughness: 0.3, metalness: 0.6, side: DoubleSide }));
+      this.band.position.set(0, 0.035, 0);
+      this.legs[1].add(this.band);
+    }
+    if (accessory === 'bandana') {
+      const P = this.spine.getPointAt(0.8), T = this.spine.getTangentAt(0.8);
+      const knot = new Mesh(new CylinderGeometry(0.055, 0.06, 0.05, 20, 1, true), new MeshStandardNodeMaterial({ color: 0xa8322a, roughness: 0.85, side: DoubleSide }));
+      knot.position.copy(P);
+      knot.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), T);
+      const tri = new Mesh(new ConeGeometry(0.05, 0.09, 3), knot.material);
+      tri.position.copy(P).add(new Vector3(0, -0.05, 0.05));
+      tri.rotation.x = Math.PI;
+      tri.scale.set(1, 1, 0.3);
+      this.accessories.add(knot, tri);
+    }
+    if (!this.accessories.parent) this.root.add(this.accessories);
+  }
+
+  /** Flight pose: wings spread (fold 0) to half-tucked for dives, flap -1..1, legs tucked. */
+  updateFlight(dt: number, o: { fold: number; flap: number; legs: number; pouch: number; lookYaw: number }) {
+    this.t += dt;
+    const p = this.pose;
+    const k = 1 - Math.exp(-dt * 10);
+    p.fold += (o.fold - p.fold) * k;
+    p.flap = o.flap;
+    p.pouch += (o.pouch - p.pouch) * k;
+    p.headYaw += (o.lookYaw - p.headYaw) * k;
+    p.headPitch += (0.12 - p.headPitch) * k;
+    p.breathe = 0;
+    for (const l of this.legs) {
+      l.scale.setScalar(Math.max(0.001, o.legs));
+      l.rotation.x = (1 - o.legs) * 1.2;
+    }
+    this.apply();
+  }
+
   apply() {
     const p = this.pose;
     const pitch = p.headPitch - p.pouch * 0.5;
@@ -587,7 +645,7 @@ export class Pelican {
     this.head.rotation.set(pitch, p.headYaw, 0);
     this.uHeadYaw.value = p.headYaw;
     this.uHeadPitch.value = pitch;
-    this.uPouch.value = p.pouch;
+    this.uPouch.value = Math.max(p.pouch, this.carry);
     this.root.scale.set(1 + p.breathe * 0.006, 1 + p.breathe * 0.01, 1);
     this.updateFeathers();
   }

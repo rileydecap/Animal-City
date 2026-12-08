@@ -15,6 +15,7 @@ import { uWetness, uRain, uFog, uDaylight, uSunDir, uSunColor, uFogColor } from 
 import { Harbor } from './world/harbor';
 import { Pelican } from './animals/pelican/model';
 import { buildShowcaseUI } from './ui/showcase';
+import { Game } from './game/game';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const loadFill = document.getElementById('load-fill') as HTMLElement;
@@ -54,12 +55,20 @@ async function boot() {
   setLoad(0.82, 'Preening the pelican…');
   await tick();
   const pelican = new Pelican(preset);
-  pelican.root.position.copy(harbor.perch).add(new Vector3(0, 0.07, 0));
-  pelican.root.rotation.y = 1.05; // three-quarter toward the camera and the morning sun
-  scene.add(pelican.root);
+  const game = !params.has('showcase');
+  let simT = 0;
+  const waterH = (x: number, z: number) => water.heightAt(x, z, simT);
+  let G: Game | null = null;
+  if (!game) {
+    pelican.root.position.copy(harbor.perch).add(new Vector3(0, 0.07, 0));
+    pelican.root.rotation.y = 1.05; // three-quarter toward the camera and the morning sun
+    scene.add(pelican.root);
+  }
+  const birdPos = () => (G ? G.flight.pos : pelican.root.position);
 
   // Photo-mode camera: orbit the pelican on its perch.
   const controls = new OrbitControls(camera, canvas);
+  controls.enabled = !game;
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
@@ -86,7 +95,7 @@ async function boot() {
     controls.target.copy(s.target);
     controls.update();
   };
-  const framing = { x: 0.17, y: -0.12 };
+  const framing = game ? { x: 0, y: 0 } : { x: 0.17, y: -0.12 };
   const resize = () => {
     const w = innerWidth, h = innerHeight;
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, preset.maxDpr));
@@ -116,7 +125,7 @@ async function boot() {
   env.hour = Number(params.get('hour') ?? 6.55);
   env.weather = (params.get('weather') as Weather) || 'clear';
   env.settle();
-  useShot(params.get('shot') || 'hero');
+  if (!game) { useShot(params.get('shot') || 'hero'); document.body.classList.add('showcase'); }
 
   const ui = buildShowcaseUI({
     getHour: () => env.hour,
@@ -130,6 +139,14 @@ async function boot() {
     },
     backend: isWebGPU ? 'WebGPU' : 'WebGL 2',
   });
+  if (game) {
+    G = new Game({
+      scene, camera, canvas, harbor, pelican, waterH,
+      getQuality: () => loadQualitySetting(),
+      setQuality: (q) => { saveQualitySetting(q); applyPreset(q === 'auto' ? autoPreset(isWebGPU) : q); },
+    });
+    if (params.has('debug')) document.body.classList.add('debug');
+  }
 
   const clock = new Timer();
   let frames = 0, fpsT = 0, fps = 60, slowFrames = 0;
@@ -139,6 +156,7 @@ async function boot() {
     clock.update();
     const dt = Math.min(clock.getDelta(), 1 / 20);
     const t = clock.getElapsed();
+    simT = t;
     env.update(dt);
     uWetness.value = env.wetness;
     uRain.value = env.rain;
@@ -148,20 +166,24 @@ async function boot() {
     uSunColor.value.copy(env.sunColor).multiplyScalar(Math.min(1.5, env.sunIntensity / 2.2));
     uFogColor.value.copy(env.fogColor);
 
-    controls.update();
-    sky.update(dt, pelican.root.position);
+    if (G) {
+      G.update(dt, t);
+    } else {
+      controls.update();
+      pelican.updateIdle(dt);
+    }
+    sky.update(dt, birdPos());
     if (scene.environment !== envBaked) { envBaked = scene.environment; water.setEnvironment(envBaked); }
     water.update(camera.position, env.rain);
     rain.update(camera.position, env.rain);
     harbor.update(t, (x, z, tt) => water.heightAt(x, z, tt), 1 - env.daylight);
-    pelican.updateIdle(dt);
 
     // Exposure: open up at night and in heavy fog, like a camera would.
     const targetExp = MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * (1 - Math.exp(-dt * 2));
     pipeline.setBloom(MathUtils.lerp(0.55, 0.06, env.daylight), MathUtils.lerp(0.55, 3.2, env.daylight));
     // Shallow depth of field on the pelican when close (wildlife lens look).
-    const d = camera.position.distanceTo(controls.target);
+    const d = game ? camera.position.distanceTo(birdPos()) : camera.position.distanceTo(controls.target);
     pipeline.focusDistance.value = d;
     pipeline.bokeh.value = preset.dof ? MathUtils.clamp(0.9 - d * 0.1, 0, 0.65) : 0;
     // The DoF composite blends in half-res fields by CoC even at bokeh 0, so push the in-focus range out when it's off.
@@ -185,16 +207,17 @@ async function boot() {
   };
 
   setLoad(0.95, 'Raising the sun…');
-  sky.update(0, pelican.root.position);
+  sky.update(0, birdPos());
   sky.bakeEnvironment();
   renderer.setAnimationLoop(frame);
   await tick(250);
   setLoad(1, '');
+  if (G) await G.init();
   document.getElementById('loading')!.classList.add('done');
 
   // Hooks for automated screenshots and debugging.
   (window as any).__ac = {
-    env, useShot, applyPreset, camera, controls, renderer,
+    env, useShot, applyPreset, camera, controls, renderer, game: G,
     setHour: (h: number) => { env.hour = h; env.settle(); sky.bakeEnvironment(); },
     setWeather: (w: Weather) => { env.weather = w; env.settle(); sky.bakeEnvironment(); },
     ready: true, scene, sky, water, harbor, pelican, pipeline, backend: isWebGPU ? 'webgpu' : 'webgl2', preset: () => preset.name,
