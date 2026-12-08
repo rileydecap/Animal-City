@@ -7,9 +7,10 @@ import {
   Scene, PMREMGenerator, Vector3, Color, Object3D, MathUtils,
 } from 'three/webgpu';
 import {
-  positionLocal, normalize, float, vec3, smoothstep, pow, max, dot, mix, hash, floor, fract, length, clamp, time,
+  positionLocal, normalize, float, vec3, smoothstep, pow, max, dot, mix, floor, fract, length, clamp, time,
   uniform, sin, Fn, exp,
 } from 'three/tsl';
+import { h11 } from './tslutil';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { env } from '../core/environment';
@@ -94,11 +95,11 @@ export class SkySystem {
       // stars on a cube-ish grid of cells
       const p = d.mul(380);
       const cell = floor(p);
-      const h = hash(cell.x.add(cell.y.mul(57)).add(cell.z.mul(113)));
+      const h = h11(cell.x.add(cell.y.mul(57)).add(cell.z.mul(113)));
       const f = fract(p).sub(0.5);
       const star = smoothstep(0.09, 0.0, length(f)).mul(smoothstep(0.985, 1.0, h));
       const twinkle = sin(time.mul(h.mul(7).add(1)).add(h.mul(40))).mul(0.3).add(0.7);
-      const starCol = mix(vec3(0.8, 0.85, 1.0), vec3(1.0, 0.9, 0.75), hash(h.mul(91)));
+      const starCol = mix(vec3(0.8, 0.85, 1.0), vec3(1.0, 0.9, 0.75), h11(h.mul(91)));
       const stars = starCol.mul(star).mul(twinkle).mul(3.0).mul(smoothstep(0.0, 0.15, d.y));
       const md = max(dot(d, normalize(moon)), 0);
       const moonDisc = smoothstep(0.99955, 0.99975, md).mul(vec3(1.4, 1.38, 1.3));
@@ -155,8 +156,8 @@ export class SkySystem {
       L.color.copy(env.sunColor);
       L.intensity = env.sunIntensity;
     } else {
-      L.color.setRGB(0.55, 0.65, 0.95);
-      L.intensity = 0.25 * (1 - env.fog * 0.6);
+      L.color.setRGB(0.45, 0.58, 0.95);
+      L.intensity = 0.1 * (1 - env.fog * 0.6);
     }
     
 
@@ -175,7 +176,7 @@ export class SkySystem {
     this.envRT = rt;
     this.scene.environment = rt.texture;
     // Keep the ambient bright enough in deep night to read silhouettes.
-    this.scene.environmentIntensity = MathUtils.lerp(2.2, Number(new URLSearchParams(location.search).get('envi') ?? 0.35), env.daylight) * (1 - env.fog * 0.1);
+    this.scene.environmentIntensity = MathUtils.lerp(0.12, Number(new URLSearchParams(location.search).get('envi') ?? 0.35), env.daylight) * (1 - env.fog * 0.1);
   }
 }
 

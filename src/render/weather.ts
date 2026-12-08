@@ -2,10 +2,11 @@
 // Atmosphere: distance + height fog with sun in-scattering, and GPU rain.
 import { Mesh, InstancedMesh, PlaneGeometry, MeshBasicNodeMaterial, AdditiveBlending, Vector3, Object3D, Scene, DynamicDrawUsage } from 'three/webgpu';
 import {
-  Fn, fog, float, vec3, vec4, positionWorld, cameraPosition, normalize, max, dot, pow, exp, mix, uniform, hash,
+  Fn, fog, float, vec3, vec4, positionWorld, cameraPosition, normalize, max, dot, pow, exp, mix, uniform,
   instanceIndex, time, fract, positionLocal, smoothstep, clamp, length, uv, sin, modelViewMatrix, cameraProjectionMatrix,
   cameraViewMatrix, vec2, abs, floor, mod,
 } from 'three/tsl';
+import { h11 } from './tslutil';
 import { uFog, uFogColor, uSunDir, uSunColor, uDaylight, uRain, uWind } from './uniforms';
 
 export function installFog(scene: Scene) {
@@ -14,7 +15,7 @@ export function installFog(scene: Scene) {
     const dist = length(toFrag);
     const dir = toFrag.div(dist);
     // Clear-day haze is very light; fog weather thickens it a lot.
-    const density = mix(float(0.0016), float(0.03), uFog);
+    const density = mix(float(0.0008), float(0.03), uFog);
     const distF = float(1).sub(exp(dist.mul(density).negate()));
     // Low-lying sea fog: denser close to the water (morning harbour fog).
     const h = max(positionWorld.y, 0);
@@ -39,8 +40,8 @@ export class Rain {
     const BOX = vec3(36, 22, 36);
     const dropPos = Fn(() => {
       const i = float(instanceIndex);
-      const r = vec3(hash(i), hash(i.add(17.3)), hash(i.add(41.7)));
-      const speed = mix(float(8.5), float(11.5), hash(i.add(3.1)));
+      const r = vec3(h11(i), h11(i.add(17.3)), h11(i.add(41.7)));
+      const speed = mix(float(8.5), float(11.5), h11(i.add(3.1)));
       const fall = fract(r.y.sub(time.mul(speed).div(BOX.y)));
       // world-anchored cells around the camera so drops don't slide with it
       const base = r.mul(BOX).sub(BOX.mul(0.5));

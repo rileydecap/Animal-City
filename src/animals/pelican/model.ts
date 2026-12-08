@@ -8,10 +8,11 @@ import {
   CatmullRomCurve3, DoubleSide, Object3D, Color, MathUtils,
 } from 'three/webgpu';
 import {
-  Fn, attribute, uniform, float, vec2, vec3, vec4, mix, smoothstep, positionLocal, normalLocal, instanceIndex, hash,
+  Fn, attribute, uniform, float, vec2, vec3, vec4, mix, smoothstep, positionLocal, normalLocal, instanceIndex,
   floor, fract, abs, length, time, sin, cos, texture, uv, clamp, pow, max, color, step, mx_noise_float, frontFacing,
   normalView, dot, positionWorld, select,
 } from 'three/tsl';
+import { h11 } from '../../render/tslutil';
 import { makeFeatherAtlas, ATLAS_COLS } from './featherAtlas';
 import { uWetness, uWind } from '../../render/uniforms';
 import type { Preset } from '../../core/quality';
@@ -40,9 +41,8 @@ function loft(curve: CatmullRomCurve3, prof: Profile, rings: number, seg: number
     const P = curve.getPointAt(s);
     const T = curve.getTangentAt(s).normalize();
     // stable frame: side = T x up, vertical = side x T
-    let side = new Vector3().crossVectors(T, up);
-    if (side.lengthSq() < 1e-6) side = frames.binormals[i].clone();
-    side.normalize();
+    // The spine lies in the YZ plane, so a fixed side axis avoids twisting where the neck turns vertical.
+    const side = new Vector3(-1, 0, 0);
     const vert = new Vector3().crossVectors(side, T).normalize();
     const { w, h, dy = 0 } = prof(s);
     for (let j = 0; j <= seg; j++) {
@@ -183,10 +183,10 @@ export class Pelican {
       const row = floor(sp.x.mul(rows));
       const cu = sp.y.mul(cols).add(row.mul(0.5));
       const cell = vec2(fract(cu).sub(0.5), fract(sp.x.mul(rows)));
-      const id = hash(floor(cu).add(row.mul(97.13)));
+      const id = h11(floor(cu).add(row.mul(97.13)));
       const shape = float(1).sub(length(vec2(cell.x.mul(1.6), cell.y.sub(0.45).mul(1.25))));
       // barbs: fine strands radiating from the feather's centre line; only fray the very edge
-      const barb = hash(floor(vec2(cell.x.mul(40).add(cell.y.mul(10).mul(cell.x.sign())), cell.y.mul(3)).add(id.mul(31))).dot(vec2(1, 57)));
+      const barb = h11(floor(vec2(cell.x.mul(40).add(cell.y.mul(10).mul(cell.x.sign())), cell.y.mul(3)).add(id.mul(31))).dot(vec2(1, 57)));
       const a = clamp(shape.mul(2.2).add(0.35), 0, 1).sub(barb.mul(0.25).mul(smoothstep(0.35, 0.0, shape)));
       const pc = colorFn(sp.x, sp.y);
       const top = cos(sp.y.sub(0.25).mul(Math.PI * 2)).mul(0.5).add(0.5);
@@ -247,7 +247,7 @@ export class Pelican {
   surface(s: number, theta: number, side: number) {
     const P = this.spine.getPointAt(s);
     const T = this.spine.getTangentAt(s).normalize();
-    const sideV = new Vector3().crossVectors(T, new Vector3(0, 1, 0)).normalize();
+    const sideV = new Vector3(-1, 0, 0);
     const vert = new Vector3().crossVectors(sideV, T).normalize();
     const { w, h, dy = 0 } = this.prof(s);
     const c = Math.cos(theta), sn = Math.sin(theta);

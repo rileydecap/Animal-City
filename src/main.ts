@@ -55,7 +55,7 @@ async function boot() {
   await tick();
   const pelican = new Pelican(preset);
   pelican.root.position.copy(harbor.perch).add(new Vector3(0, 0.1, 0));
-  pelican.root.rotation.y = -2.5;
+  pelican.root.rotation.y = 1.05; // three-quarter toward the camera and the morning sun
   scene.add(pelican.root);
 
   // Photo-mode camera: orbit the pelican on its perch.
@@ -70,7 +70,7 @@ async function boot() {
   controls.target.copy(focus);
 
   const shots: Record<string, { pos: Vector3; target: Vector3 }> = {
-    hero: { pos: focus.clone().add(new Vector3(1.8, 0.35, -2.1)), target: focus.clone() },
+    hero: { pos: focus.clone().add(new Vector3(1.55, -0.55, 2.6)), target: focus.clone() },
     harbor: { pos: focus.clone().add(new Vector3(9, 4.5, 12)), target: new Vector3(4, 2.5, -20) },
     pier: { pos: new Vector3(-3.2, 3.4, -8), target: new Vector3(14, 1.5, -2) },
     close: { pos: focus.clone().add(new Vector3(0.75, 0.12, -0.7)), target: focus.clone().add(new Vector3(0, 0.1, 0)) },
@@ -86,13 +86,17 @@ async function boot() {
     controls.target.copy(s.target);
     controls.update();
   };
+  const framing = { x: 0.17, y: -0.12 };
   const resize = () => {
     const w = innerWidth, h = innerHeight;
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, preset.maxDpr));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     // Portrait phones: widen the vertical FOV a little so the scene isn't cramped.
-    camera.fov = w < h ? 58 : 45;
+    camera.fov = w < h ? 44 : 38;
+    // Rule-of-thirds framing: orbit stays centred on the pelican but the view is offset
+    // so the bird sits low-left with the harbour behind it.
+    camera.setViewOffset(w, h, w * framing.x, h * framing.y, w, h);
     camera.updateProjectionMatrix();
   };
   addEventListener('resize', resize);
@@ -109,7 +113,7 @@ async function boot() {
   };
 
   // Initial look: early morning, clear (sunrise shot from the design doc).
-  env.hour = Number(params.get('hour') ?? 7.1);
+  env.hour = Number(params.get('hour') ?? 6.7);
   env.weather = (params.get('weather') as Weather) || 'clear';
   env.settle();
   useShot(params.get('shot') || 'hero');
@@ -153,7 +157,7 @@ async function boot() {
     pelican.updateIdle(dt);
 
     // Exposure: open up at night and in heavy fog, like a camera would.
-    const targetExp = MathUtils.lerp(2.4, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
+    const targetExp = MathUtils.lerp(1.5, Number(params.get('exp') ?? 0.42), env.daylight) * (1 + env.fog * 0.1);
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * (1 - Math.exp(-dt * 2));
     pipeline.setBloom(MathUtils.lerp(0.55, 0.16, env.daylight), MathUtils.lerp(0.55, 0.9, env.daylight));
     // Shallow depth of field on the pelican when close (wildlife lens look).

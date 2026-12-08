@@ -7,7 +7,8 @@ import {
   SphereGeometry, MeshStandardNodeMaterial, MeshBasicNodeMaterial, BoxGeometry, PlaneGeometry, DoubleSide, CanvasTexture,
   SRGBColorSpace, ConeGeometry, TorusGeometry, BufferGeometry, Float32BufferAttribute,
 } from 'three/webgpu';
-import { float, vec3, mix, uniform, hash, positionWorld, floor, smoothstep, texture, uv, color, attribute, instanceIndex, time, sin, length, atan, abs, mx_noise_float } from 'three/tsl';
+import { float, vec3, mix, uniform, positionWorld, floor, smoothstep, texture, uv, color, attribute, instanceIndex, time, sin, length, atan, abs, mx_noise_float } from 'three/tsl';
+import { h11 } from '../render/tslutil';
 import { makePBR, Tex } from '../render/materials';
 import { box, piling, placed, merge, ropeCurvePoints, hull, worldUV } from './geo';
 import { mulberry32, PNoise } from '../render/texgen';
@@ -370,9 +371,9 @@ export class Harbor {
     const night = this.uNight;
     // per-window random: derive from world position on a 1m grid
     const cell = floor(positionWorld.xy.mul(0.7)).add(floor(positionWorld.z));
-    const h = hash(cell.x.mul(13.1).add(cell.y.mul(71.7)));
+    const h = h11(cell.x.mul(13.1).add(cell.y.mul(71.7)));
     const lit = smoothstep(0.35, 0.4, h);
-    const inner = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.8, 0.55), hash(h.mul(9)));
+    const inner = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.8, 0.55), h11(h.mul(9)));
     m.colorNode = vec3(0.015, 0.018, 0.022);
     m.emissiveNode = inner.mul(lit).mul(night).mul(2.2).add(vec3(0.01, 0.012, 0.014).mul(float(1).sub(night)));
     return m;
@@ -450,7 +451,7 @@ export class Harbor {
     const r = this.rnd;
     // cast-iron bollards along the quay edge
     const iron = new MeshStandardNodeMaterial({ roughness: 0.45, metalness: 0.8 });
-    iron.colorNode = mix(vec3(0.03, 0.03, 0.032), vec3(0.22, 0.1, 0.05), smoothstep(0.3, 0.9, hash(floor(positionWorld.xz.mul(14)).x.add(floor(positionWorld.y.mul(20))))).mul(0.4));
+    iron.colorNode = mix(vec3(0.03, 0.03, 0.032), vec3(0.22, 0.1, 0.05), smoothstep(0.3, 0.9, h11(floor(positionWorld.xz.mul(14)).x.add(floor(positionWorld.y.mul(20))))).mul(0.4));
     const bol: BufferGeometry[] = [];
     for (let x = -60; x <= 60; x += 8) {
       if (Math.abs(x) < 3 || Math.abs(x - 24) < 3) continue;
@@ -556,7 +557,7 @@ export class Harbor {
       g.setIndex(idx);
       g.computeVertexNormals();
       const m = new MeshStandardNodeMaterial({ roughness: 1, side: DoubleSide });
-      m.colorNode = vec3(...L.col).mul(mix(float(0.75), float(1.1), hash(floor(positionWorld.x.mul(0.08)))));
+      m.colorNode = vec3(...L.col).mul(mix(float(0.75), float(1.1), h11(floor(positionWorld.x.mul(0.08)))));
       const mesh = new Mesh(g, m);
       mesh.userData.noShadow = true;
       this.root.add(mesh);
@@ -573,15 +574,15 @@ export class Harbor {
     }
     const town = new Mesh(merge(blocks), this.windowMaterialFar()); town.userData.noShadow = true; this.root.add(town);
     const rm = new MeshStandardNodeMaterial({ roughness: 0.9 });
-    rm.colorNode = mix(vec3(0.16, 0.08, 0.06), vec3(0.12, 0.12, 0.13), hash(floor(positionWorld.x.mul(0.1))));
+    rm.colorNode = mix(vec3(0.16, 0.08, 0.06), vec3(0.12, 0.12, 0.13), h11(floor(positionWorld.x.mul(0.1))));
     const rf = new Mesh(merge(roofs), rm); rf.userData.noShadow = true; this.root.add(rf);
   }
 
   windowMaterialFar() {
     const m = new MeshStandardNodeMaterial({ roughness: 0.8 });
     const cell = floor(positionWorld.mul(vec3(0.5, 0.33, 0.5)));
-    const h = hash(cell.x.add(cell.y.mul(31)).add(cell.z.mul(7)));
-    m.colorNode = mix(vec3(0.35, 0.33, 0.3), vec3(0.55, 0.5, 0.42), hash(floor(positionWorld.x.mul(0.1)))).mul(0.6);
+    const h = h11(cell.x.add(cell.y.mul(31)).add(cell.z.mul(7)));
+    m.colorNode = mix(vec3(0.35, 0.33, 0.3), vec3(0.55, 0.5, 0.42), h11(floor(positionWorld.x.mul(0.1)))).mul(0.6);
     m.emissiveNode = vec3(1.0, 0.7, 0.4).mul(smoothstep(0.82, 0.86, h)).mul(this.uNight).mul(1.6);
     return m;
   }

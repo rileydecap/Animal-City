@@ -115,14 +115,16 @@ export class Water {
       // Detail normals: two scrolls at different scales and directions.
       const wind = uWind.xz;
       const t = time;
-      const n1 = nTex.sample(xz.mul(0.06).add(wind.mul(t.mul(0.012)))).xzy.mul(2).sub(1);
-      const n2 = nTex.sample(xz.mul(0.17).sub(vec2(t.mul(0.009), t.mul(-0.015)))).xzy.mul(2).sub(1);
-      const n3 = nTex.sample(xz.mul(0.011).add(vec2(t.mul(0.003), 0))).xzy.mul(2).sub(1);
+      const warp = vec2(mx_noise_float(xz.mul(0.023)), mx_noise_float(xz.mul(0.023).add(17.3))).mul(9.0);
+      const wxz = xz.add(warp);
+      const n1 = nTex.sample(wxz.mul(0.0613).add(wind.mul(t.mul(0.012)))).xzy.mul(2).sub(1);
+      const n2 = nTex.sample(wxz.mul(0.1731).sub(vec2(t.mul(0.009), t.mul(-0.015)))).xzy.mul(2).sub(1);
+      const n3 = nTex.sample(wxz.mul(0.01137).add(vec2(t.mul(0.003), 0))).xzy.mul(2).sub(1);
       // Rain: high-frequency animated ripple field.
       const rr = mx_noise_float(vec3(xz.mul(6.0), t.mul(4.0)));
       const rr2 = mx_noise_float(vec3(xz.mul(6.0).add(0.37), t.mul(4.0)));
-      const rain = vec3(rr, 0, rr2).mul(uRain).mul(0.35);
-      const detail = n1.mul(0.55).add(n2.mul(0.35)).add(n3.mul(0.4)).mul(vec3(1, 0, 1)).mul(chop.mul(0.18).add(0.08));
+      const rain = vec3(rr, 0, rr2).mul(uRain).mul(0.12);
+      const detail = n1.mul(0.55).add(n2.mul(0.35)).add(n3.mul(0.4)).mul(vec3(1, 0, 1)).mul(chop.mul(0.11).add(0.04));
       const N = normalize(gN.add(detail).add(rain));
 
       const toCam = cameraPosition.sub(vec3(xz.x, uTide, xz.y));
@@ -141,9 +143,14 @@ export class Water {
       this.envNode = probe;
       let reflCol: any = probe.rgb;
       if (refl) {
-        const ruv = refl.uvNode.add(Nf.xz.mul(0.06).div(dist.mul(0.02).add(1)));
-        const planar = refl.sample(ruv).rgb;
-        reflCol = planar;
+        // Anisotropic distortion: water smears reflections vertically.
+        const fall = dist.mul(0.012).add(1);
+        const ruv = refl.uvNode.add(Nf.xz.mul(vec2(0.07, 0.16)).div(fall));
+        const st = float(0.012).div(fall);
+        const planar = refl.sample(ruv).rgb.mul(0.4)
+          .add(refl.sample(ruv.add(vec2(0, st))).rgb.mul(0.3))
+          .add(refl.sample(ruv.sub(vec2(0, st))).rgb.mul(0.3));
+        reflCol = mix(planar, probe.rgb, roughR.mul(1.5).add(0.08));
       }
 
       // ---------- refraction / absorption through the water column
@@ -168,9 +175,9 @@ export class Water {
       const contact = smoothstep(0.35, 0.0, depth0);
       const fN = mx_noise_float(vec3(xz.mul(2.2), t.mul(0.6))).mul(0.5).add(0.5);
       const fN2 = mx_noise_float(vec3(xz.mul(7.0), t.mul(1.1))).mul(0.5).add(0.5);
-      const foamTex = smoothstep(0.35, 0.75, fN.mul(0.6).add(fN2.mul(0.4)));
-      const crest = smoothstep(0.75, 1.0, gN.y.oneMinus().mul(9)).mul(chop.sub(1).max(0));
-      const foam = clamp(contact.mul(foamTex.mul(0.8).add(0.2)).add(crest.mul(foamTex)), 0, 1).mul(smoothstep(120, 20, dist));
+      const foamTex = smoothstep(0.55, 0.85, fN.mul(0.6).add(fN2.mul(0.4)));
+      const crest = smoothstep(0.85, 1.0, gN.y.oneMinus().mul(9)).mul(chop.sub(1.3).max(0));
+      const foam = clamp(contact.mul(foamTex.mul(0.7).add(0.15)).add(crest.mul(foamTex).mul(0.5)), 0, 1).mul(smoothstep(80, 15, dist));
       const foamCol = vec3(0.85, 0.88, 0.86).mul(uSunColor.mul(uDaylight).mul(0.5).add(vec3(0.25, 0.27, 0.3)));
 
       // ---------- sun glint (sharp GGX-ish lobe)
