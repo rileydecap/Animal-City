@@ -15,12 +15,12 @@ export class Rat {
   talk = 0;
 
   constructor(opts: { crown?: boolean; monocle?: boolean; tint?: number } = {}) {
-    const fur = new MeshPhysicalNodeMaterial({ roughness: 0.85, sheen: 0.6, sheenRoughness: 0.7 });
+    const fur = new MeshPhysicalNodeMaterial({ roughness: 0.92, sheen: 0.3, sheenRoughness: 0.8 });
     const n = mx_noise_float(positionLocal.mul(260)).mul(0.5).add(0.5), n2 = mx_noise_float(positionLocal.mul(40)).mul(0.5).add(0.5);
     // agouti: brown tips over grey underfur, paler belly
     fur.colorNode = mix(mix(color(opts.tint ?? 0x3e3226), color(0x6a5a46), n.mul(0.7)), color(0x8a8070), smoothstep(0.02, -0.03, positionLocal.y).mul(0.6)).mul(n2.mul(0.2).add(0.9));
     fur.sheenColorNode = color(0x8a7a66);
-    const skin = new MeshStandardNodeMaterial({ roughness: 0.5 });
+    const skin = new MeshStandardNodeMaterial({ roughness: 0.75 });
     skin.colorNode = color(0xc08a84).mul(mx_noise_float(positionLocal.mul(120)).mul(0.08).add(0.95));
     const tailMat = new MeshStandardNodeMaterial({ roughness: 0.55 });
     tailMat.colorNode = color(0xa8807a).mul(smoothstep(0.3, 0.5, fract(uv().x.mul(160))).mul(0.15).add(0.85));

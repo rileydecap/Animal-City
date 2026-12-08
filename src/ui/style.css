@@ -296,3 +296,6 @@ body:not(.game) .mole-hud, body:has(.screen:not([hidden])) .mole-hud { display: 
 .mole-hud .noticed i { height: 9px; border-radius: 5px; }
 .mole-hud .noticed span { font-weight: 600; color: #fff; }
 .mole-hud .noticed.hot b { animation: molelow 0.5s ease-in-out infinite; }
+body.mole-away .tbtn.dive { display: none; }
+.moleduke .body button { display: block; width: 100%; margin-top: 10px; }
+.moleduke .body button:disabled { opacity: 0.45; }

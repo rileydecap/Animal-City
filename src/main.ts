@@ -170,6 +170,7 @@ async function boot() {
       },
       setHour: (h) => { if (params.has('hour')) return; env.hour = h; env.settle(); sky.bakeEnvironment(); },
       setSurface,
+      compile: async () => { try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn(e); } },
     });
     if (params.has('debug')) document.body.classList.add('debug');
   }

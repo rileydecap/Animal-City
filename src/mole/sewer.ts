@@ -27,6 +27,8 @@ export class Sewer {
   private guards: Rat[] = [];
   private doorman: Critter;
   private lights: PointLight[] = [];
+  /** Lights live outside root so hiding the sewer never changes the scene's light count. */
+  readonly lightRoot = new Group();
   private breach = new Group();
   private mats: any[] = [];
 
@@ -46,6 +48,7 @@ export class Sewer {
     c = mix(c, vec3(0.3, 0.29, 0.24), streak.mul(0.35).mul(low.oneMinus()));      // lime bloom
     c = mix(c, vec3(0.05, 0.07, 0.03), low.mul(grime.mul(0.6).add(0.3)));          // slime
     brick.colorNode = c.mul(grime.mul(0.35).add(0.7));
+    brick.envMapIntensity = 0.1;
     brick.roughnessNode = mix(float(0.85), float(0.25), low.max(streak.mul(0.4))).add(mortar.mul(0.1));
     const vault = new Mesh(new CylinderGeometry(S.r, S.r, L, 48, 1, true).rotateZ(Math.PI / 2), brick);
     vault.position.set(cx, S.y, S.z); vault.receiveShadow = true;
@@ -68,12 +71,13 @@ export class Sewer {
       const ledge = new Mesh(new BoxGeometry(L, 0.5, 0.32), stone);
       ledge.position.set(cx, LEDGE.y - 0.25, S.z + sd * 0.72); ledge.receiveShadow = ledge.castShadow = true; this.root.add(ledge);
     }
-    const water = new MeshPhysicalNodeMaterial({ roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.05 });
+    const water = new MeshPhysicalNodeMaterial({ roughness: 0.12 });
+    water.envMapIntensity = 0.05;
     const flow = positionWorld.x.add(time.mul(0.35));
     const ripple = mx_noise_float(vec3(flow.mul(3), positionWorld.z.mul(6), time.mul(0.3))).mul(0.5).add(0.5);
     const scum = smoothstep(0.62, 0.8, mx_noise_float(vec3(flow.mul(0.9), positionWorld.z.mul(2.2), 1.3)).mul(0.5).add(0.5));
-    water.colorNode = mix(vec3(0.012, 0.02, 0.014), vec3(0.08, 0.075, 0.05), scum.mul(0.7)).add(ripple.mul(0.012));
-    water.roughnessNode = mix(float(0.04), float(0.5), scum);
+    water.colorNode = mix(vec3(0.018, 0.022, 0.012), vec3(0.07, 0.06, 0.035), scum.mul(0.75)).add(ripple.mul(0.01));
+    water.roughnessNode = mix(float(0.1).add(ripple.mul(0.12)), float(0.6), scum);
     const ch = new Mesh(new PlaneGeometry(L, 1.12, 80, 4).rotateX(-Math.PI / 2), water);
     ch.position.set(cx, S.y - 0.6, S.z); ch.receiveShadow = true; this.root.add(ch);
     // ---- pipes along the crown, on iron brackets
@@ -93,7 +97,8 @@ export class Sewer {
       const beam = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
       const fall = uv().y;                                // 0 at the floor, 1 at the grate
       const motes = smoothstep(0.86, 0.95, mx_noise_float(positionLocal.mul(30).add(vec3(0, time.mul(0.1), 0))).mul(0.5).add(0.5));
-      beam.colorNode = vec3(0.55, 0.62, 0.7).mul(fall.mul(0.7).add(0.15).mul(0.16).add(motes.mul(0.25)));
+      const edge = sin(fract(uv().x.mul(4)).mul(Math.PI)).pow(2);
+      beam.colorNode = vec3(0.55, 0.62, 0.7).mul(fall.mul(0.7).add(0.15).mul(0.16).add(motes.mul(0.25))).mul(edge);
       const shaft = new Mesh(new CylinderGeometry(0.26, 0.42, S.r * 2 - 0.4, 4, 1, true), beam);
       shaft.rotation.y = Math.PI / 4; shaft.position.set(gx, S.y + 0.1, S.z); shaft.renderOrder = 5; this.root.add(shaft);
       const l = new PointLight(0xc8d8ff, 0, 3.5, 1.6); l.position.set(gx, S.y + 0.6, S.z); l.userData.on = 2.2; this.root.add(l); this.lights.push(l);
@@ -122,7 +127,15 @@ export class Sewer {
     const wood = new MeshStandardNodeMaterial({ roughness: 0.75 });
     wood.colorNode = mix(color(0x3a2a1a), color(0x5a4028), sin(positionLocal.y.mul(120).add(mx_noise_float(positionLocal.mul(12)).mul(5))).mul(0.5).add(0.5));
     const wallZ = LEDGE.z0 - 0.05;
-    const door = new Mesh(new BoxGeometry(0.42, 0.62, 0.04), wood); door.position.set(DOOR_X, LEDGE.y + 0.31, wallZ); this.root.add(door);
+    const planks = new MeshStandardNodeMaterial({ roughness: 0.75 });
+    const pl = fract(positionLocal.x.div(0.085).add(0.5));
+    planks.colorNode = mix(color(0x3a2a1a), color(0x5a4028), sin(positionLocal.y.mul(140).add(mx_noise_float(positionLocal.mul(14)).mul(5))).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.06, pl).mul(smoothstep(1.0, 0.94, pl)).mul(0.6).add(0.4));
+    const door = new Mesh(new BoxGeometry(0.42, 0.62, 0.04), planks); door.position.set(DOOR_X, LEDGE.y + 0.33, wallZ); this.root.add(door);
+    for (const sy of [0.12, 0.5]) { const strap = new Mesh(new BoxGeometry(0.44, 0.03, 0.01), this.iron()); strap.position.set(DOOR_X, LEDGE.y + sy, wallZ + 0.025); this.root.add(strap); }
+    const gap = new Mesh(new BoxGeometry(0.4, 0.012, 0.02), new MeshBasicNodeMaterial({ color: 0xffb860 })); gap.position.set(DOOR_X, LEDGE.y + 0.012, wallZ + 0.02); this.root.add(gap);
+    // a hanging sign over the ledge, readable as you walk up from either side
+    for (const ry of [Math.PI / 2, -Math.PI / 2]) { const hs = new Mesh(new PlaneGeometry(0.34, 0.09), new MeshStandardNodeMaterial({ roughness: 0.8 })); (hs.material as any).colorNode = texture(signTexture()).rgb; hs.position.set(DOOR_X - 0.55 + (ry > 0 ? 0.003 : -0.003), LEDGE.y + 0.72, LEDGE.z0 + 0.12); hs.rotation.y = ry; this.root.add(hs); }
+    const bracket = new Mesh(new BoxGeometry(0.012, 0.012, 0.22), this.iron()); bracket.position.set(DOOR_X - 0.55, LEDGE.y + 0.78, LEDGE.z0 + 0.04); this.root.add(bracket);
     const frame = new Mesh(new TorusGeometry(0.26, 0.035, 8, 24, Math.PI), brick.clone()); (frame.material as any).side = DoubleSide;
     frame.position.set(DOOR_X, LEDGE.y + 0.4, wallZ + 0.01); this.root.add(frame);
     const knob = new Mesh(new SphereGeometry(0.016, 10, 8), new MeshStandardNodeMaterial({ color: 0xb08a40, roughness: 0.3, metalness: 1 })); knob.position.set(DOOR_X + 0.13, LEDGE.y + 0.3, wallZ + 0.03); this.root.add(knob);
@@ -140,6 +153,7 @@ export class Sewer {
     const bottle = new Mesh(new CylinderGeometry(0.03, 0.03, 0.2, 12).rotateZ(Math.PI / 2), glass); bottle.position.set(-6, LEDGE.y + 0.03, LEDGE.z1 - 0.06); bottle.rotation.y = 0.4; this.root.add(bottle);
     const shoe = new Mesh(new SphereGeometry(0.06, 12, 8).scale(1.8, 0.7, 0.8), new MeshStandardNodeMaterial({ color: 0x3a2418, roughness: 0.6 })); shoe.position.set(6.5, LEDGE.y + 0.03, LEDGE.z0 + 0.08); this.root.add(shoe);
     this.root.add(this.breach);
+    for (const l of this.lights) { this.root.remove(l); this.lightRoot.add(l); }
     this.root.traverse((o: any) => { if (o.isMesh && o.material && !this.mats.includes(o.material)) this.mats.push(o.material); });
   }
 
@@ -158,7 +172,8 @@ export class Sewer {
   setBreach(at: Vector3 | null) {
     for (const c of [...this.breach.children]) { this.breach.remove(c); (c as Mesh).geometry?.dispose(); }
     if (!at) return;
-    const dir = new Vector3(0, at.y - SEWER.y, at.z - SEWER.z).normalize();
+    // always on the north wall just above the ledge, where the mole climbs out
+    const dy = LEDGE.y + 0.32 - SEWER.y, dir = new Vector3(0, dy, -Math.sqrt(SEWER.r * SEWER.r - dy * dy)).normalize();
     const pos = new Vector3(at.x, SEWER.y, SEWER.z).addScaledVector(dir, SEWER.r - 0.01);
     const dark = new Mesh(new CircleGeometry(0.2, 14), new MeshStandardNodeMaterial({ color: 0x0a0604, roughness: 1 }));
     dark.position.copy(pos); dark.lookAt(new Vector3(at.x, SEWER.y, SEWER.z)); this.breach.add(dark);

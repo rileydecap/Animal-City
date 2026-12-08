@@ -37,6 +37,8 @@ export interface GameDeps {
   makePelican(): Pelican;
   /** Show or hide the above-ground world (the mole lives underground). */
   setSurface(v: boolean): void;
+  /** Compile every visible material now (avoids hitches when a hidden area first appears). */
+  compile(): Promise<void>;
 }
 
 export class Game {
@@ -315,6 +317,7 @@ export class Game {
       scene: this.d.scene, camera: this.d.camera, input: this.input, hud: this.hud, audio: this.audio, harbor: this.d.harbor,
       save: () => { void this.save(); },
       setSurface: (v) => this.d.setSurface(v),
+      compile: () => this.d.compile(),
       quit: () => { void this.save().then(() => { this.swap(null); this.showTitle(); }); },
     }, mj);
     this.swap(null);
@@ -911,7 +914,7 @@ export class Game {
     if (this.state === 'menu' && this.j && this.input.takePause() && this.screens.market.open) { this.closeMarket(); return; }
     if (this.state !== 'play') return;
     if (this.mole) {
-      if (this.mole.menuOpen) return;
+      if (this.mole.menuOpen) { this.mole.idle(dt); return; }
       this.input.update();
       if (this.input.state.pause) { this.pause(); return; }
       this.input.setAction(this.mole.update(dt));

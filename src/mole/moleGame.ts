@@ -62,7 +62,7 @@ export function moleNameScreen(onDone: (name: string) => void, onBack: () => voi
 
 export interface MoleDeps {
   scene: Scene; camera: PerspectiveCamera; input: Input; hud: HUD; audio: Audio; harbor: Harbor;
-  save(): void; setSurface(v: boolean): void; quit(): void;
+  save(): void; setSurface(v: boolean): void; quit(): void; compile?(): Promise<void>;
 }
 
 interface Glow { pos: Vector3; kind: 'worm' | 'find'; sprite: Sprite; item?: string; mesh?: Mesh }
@@ -129,7 +129,7 @@ export class MoleGame {
     this.market.root.visible = true;
     this.hole.visible = true; d.scene.add(this.hole);
     this.warm = 3;
-    d.scene.add(this.sewer.root);
+    d.scene.add(this.sewer.root, this.sewer.lightRoot);
     this.sewer.setActive(true);
     const st = j.story;
     if (st.sewer) this.sewer.setBreach(new Vector3(st.bwx, st.bwy, st.bwz));
@@ -185,7 +185,7 @@ export class MoleGame {
     for (const sp of this.stallGlows) this.d.scene.remove(sp);
     this.d.scene.remove(this.hole); this.hole.geometry.dispose(); (this.hole.material as any).dispose();
     this.market.dispose();
-    this.d.scene.remove(this.sewer.root); this.sewer.dispose();
+    this.d.scene.remove(this.sewer.root, this.sewer.lightRoot); this.sewer.dispose();
     for (const sp of this.waterGlows) this.d.scene.remove(sp);
     this.menu?.root.remove();
     this.hills.traverse((o: any) => { if (o.isMesh) o.geometry.dispose(); });
@@ -386,7 +386,11 @@ export class MoleGame {
     j.playtime += dt;
     if (this.fainting > 0) { this.updateFaint(dt); return null; }
     this.market.tick(dt);
-    if (this.warm > 0 && --this.warm === 0) { if (!this.up) { this.market.root.visible = false; this.hole.visible = false; } if (!this.down) this.sewer.setActive(false); }
+    if (this.warm > 0 && --this.warm === 0) {
+      // compile the market and sewer shaders while they're visible, then hide them
+      const hide = () => { if (!this.up) { this.market.root.visible = false; this.hole.visible = false; } if (!this.down) this.sewer.setActive(false); };
+      if (this.d.compile) this.d.compile().then(hide, hide); else hide();
+    }
     if (this.down) return this.updateDown(dt);
     if (this.up) return this.updateUp(dt);
     // steer: the stick turns the snout; pitch is slower and limited so tunnels stay walkable
@@ -542,6 +546,7 @@ export class MoleGame {
       for (const g of this.glows) if (g.kind === 'worm') { const dd = g.pos.distanceTo(this.pos); if (dd < bd) { bd = dd; best = g; } }
       if (best) return { pos: best.pos, label: 'Worm' };
     }
+    if (j.chapter === 2 && j.story.sewer && !(j.story.mkt && j.story.duke) && !this.down) return { pos: new Vector3(j.story.bwx, SEWER.y, j.story.bwz), label: 'Sewer' };
     if (j.chapter === 2 && (j.story.stolen ?? 0) >= 3 && !j.story.sewer && !this.down) return { pos: new Vector3(this.pos.x < SEWER.x0 ? SEWER.x0 + 1 : this.pos.x > SEWER.x1 ? SEWER.x1 - 1 : this.pos.x, SEWER.y, SEWER.z), label: 'Running water' };
     if (j.chapter >= 2 && !this.up && !((j.story.stolen ?? 0) >= 3)) {
       let best: Vector3 | null = null, bd = 1e9;
@@ -570,13 +575,7 @@ export class MoleGame {
     }
     if (this.popStall >= 0) { if (pressed) this.popUp(this.popStall); return 'Pop up under the stall'; }
     if (this.sewerAt) { if (pressed) this.enterSewer(this.sewerAt); return j.story.sewer ? 'Climb into the sewer' : 'Break into the old sewer'; }
-    const hungerMax = 100 + j.upgrades.belly * 40;
-    const food = Object.values(ITEMS).filter((d) => d.kind === 'food' && count(j.items, d.id) > 0).sort((a, b) => a.food! - b.food!)[0];
-    if (food && j.hunger < hungerMax - food.food! * 0.8) {
-      if (pressed) { add(j.items, food.id, -1); j.hunger = Math.min(hungerMax, j.hunger + food.food!); this.d.hud.toast(`Munch. ${food.icon} ${food.name}`); this.d.audio.play('pickup'); }
-      return `Eat ${food.name.toLowerCase()}`;
-    }
-    return null;
+    return this.eatAction(pressed);
   }
 
   // ------------------------------------------------------------------ above ground
@@ -585,6 +584,7 @@ export class MoleGame {
     const hole = new Vector3(this.pos.x, TOP, this.pos.z);
     this.up = { stall, hole, under: this.pos.clone(), underYaw: this.yaw, trip: {}, coins: 0, tins: 0, t: 0, hidden: true };
     this.d.input.setLabels('Walk', 'Sense');
+    document.body.classList.add('mole-away');
     // a fresh molehill: crumbly topsoil pushed up between the setts
     if (!this.hills.children.some((h) => h.position.distanceTo(hole) < 0.3)) {
       const g = new SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -645,6 +645,7 @@ export class MoleGame {
     }
     this.d.hud.setCoins(j.coins, 0, true);
     this.d.input.setLabels('Dig', 'Sense');
+    document.body.classList.remove('mole-away');
     this.up = null;
     this.market.calm();
     this.d.setSurface(false);
@@ -730,13 +731,28 @@ export class MoleGame {
     this.hole.position.copy(u.hole);
     (this.hole.material as any).opacity = 0.35 + Math.sin(u.t * 5) * 0.15;
     if (this.pos.distanceTo(u.hole) < 0.5 && u.t > 0.8) { if (inp.action) { this.goDown(false); return null; } return 'Dive back down'; }
-    return null;
+    return this.eatAction(inp.action);
+  }
+
+  /** Called while a menu is open: keep the world alive behind it. */
+  idle(dt: number) { if (this.down) this.sewer.update(dt, this.j.playtime, true); }
+
+  /** Offer the snack with the least food in it when hungry. */
+  private eatAction(pressed: boolean): string | null {
+    const j = this.j, hungerMax = 100 + j.upgrades.belly * 40;
+    const food = Object.values(ITEMS).filter((d) => d.kind === 'food' && count(j.items, d.id) > 0).sort((a, b) => a.food! - b.food!)[0];
+    if (!food || j.hunger >= hungerMax - food.food! * 0.8) return null;
+    if (pressed) { add(j.items, food.id, -1); j.hunger = Math.min(hungerMax, j.hunger + food.food!); this.d.hud.toast(`Munch. ${food.icon} ${food.name}`); this.d.audio.play('pickup'); }
+    return `Eat ${food.name.toLowerCase()}`;
   }
 
   // ------------------------------------------------------------------ the sewer
   private enterSewer(head: Vector3) {
     const j = this.j, st = j.story;
-    const breach = new Vector3(MathUtils.clamp(head.x, SEWER.x0 + 0.6, SEWER.x1 - 0.6), head.y, head.z);
+    let bx = MathUtils.clamp(head.x, SEWER.x0 + 0.6, SEWER.x1 - 0.6);
+    // never right on top of The Duke's court or the market door
+    for (const [ox, r] of [[DUKE_X, 1.3], [DOOR_X, 1.1]]) if (Math.abs(bx - ox) < r) bx = ox + (bx < ox ? -r : r);
+    const breach = new Vector3(bx, head.y, head.z);
     if (!st.sewer) { this.d.hud.banner('The old sewer', 'Chapter 2'); this.d.audio.play('levelup'); }
     else this.d.audio.play('drop');
     st.sewer = 1; st.bwx = breach.x; st.bwy = breach.y; st.bwz = breach.z;
@@ -748,6 +764,7 @@ export class MoleGame {
     for (const sp of [...this.stallGlows, ...this.waterGlows]) sp.visible = false;
     this.senseOn = false; this.d.input.setPressed('dive', false);
     this.d.input.setLabels('Walk', 'Sense');
+    document.body.classList.add('mole-away');
     this.pos.set(breach.x, LEDGE.y, (LEDGE.z0 + LEDGE.z1) / 2);
     this.yaw = breach.x < DOOR_X ? Math.PI / 2 : -Math.PI / 2; // face along the ledge toward the market door
     this.d.camera.position.copy(this.pos).add(new Vector3(-Math.sin(this.yaw) * 0.7, 0.35, 0));
@@ -761,6 +778,7 @@ export class MoleGame {
     this.sewer.setActive(false);
     this.soil.root.visible = true;
     this.d.input.setLabels('Dig', 'Sense');
+    document.body.classList.remove('mole-away');
     this.light.intensity = 3.2;
     this.pos.copy(u.under); this.yaw = u.underYaw + Math.PI; this.pitch = 0;
     const back = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -792,7 +810,7 @@ export class MoleGame {
       this.pos.copy(n);
     }
     j.hunger = Math.max(0, j.hunger - 0.28 * dt);
-    if (j.hunger <= 0) { this.leaveSewer(); this.startFaint(); return null; }
+    if (j.hunger <= 0) { this.startFaint(); this.leaveSewer(); return null; }
     const talking = !!this.menu?.open && this.menuOpen;
     this.sewer.update(dt, j.playtime, talking);
     this.mole.walk = MathUtils.damp(this.mole.walk, moving, 8, dt);
@@ -802,7 +820,7 @@ export class MoleGame {
     this.mole.root.rotation.set(0, this.yaw, 0);
     // camera: behind along the ledge, kept inside the barrel and off the water
     const cam = this.d.camera;
-    const want = this.pos.clone().addScaledVector(fwd, -0.85).add(new Vector3(0, 0.38, 0));
+    const want = this.pos.clone().addScaledVector(fwd, -1.1).add(new Vector3(0, 0.5, 0));
     const off = new Vector3(0, want.y - SEWER.y, want.z - SEWER.z), dd = off.length();
     if (dd > SEWER.r - 0.12) { off.multiplyScalar((SEWER.r - 0.12) / dd); want.y = SEWER.y + off.y; want.z = SEWER.z + off.z; }
     want.x = MathUtils.clamp(want.x, SEWER.x0 + 0.1, SEWER.x1 - 0.1);
@@ -810,15 +828,21 @@ export class MoleGame {
     cam.lookAt(this.pos.clone().addScaledVector(fwd, 0.7).add(new Vector3(0, 0.1, 0)));
     if (Math.abs(cam.fov - 58) > 0.1) { cam.fov = 58; cam.updateProjectionMatrix(); }
     this.mole.root.visible = cam.position.distanceTo(this.pos) > 0.3;
-    this.light.intensity = 1.4; this.light.position.copy(cam.position).add(new Vector3(0, 0.1, 0));
+    this.light.intensity = 0.7; this.light.position.copy(cam.position).add(new Vector3(0, 0.1, 0));
     this.updateHud(0);
     const tgt = !j.story.mkt ? { pos: new Vector3(DOOR_X, LEDGE.y, LEDGE.z0), label: 'Market door' } : !j.story.duke ? { pos: new Vector3(DUKE_X, LEDGE.y, LEDGE.z0), label: 'The Duke' } : { pos: u.breach, label: 'Your tunnel' };
     this.d.hud.update(dt, cam, { stamina: j.stamina, staminaMax: 100, heading: this.yaw, target: tgt, birdPos: this.pos });
     if (u.t < 0.5) return null;
-    if (Math.abs(this.pos.x - DUKE_X) < 0.7) { if (inp.action) this.openDuke(); return j.story.duke ? 'Greet The Duke' : 'Talk to The Duke'; }
-    if (Math.abs(this.pos.x - DOOR_X) < 0.55) { if (inp.action) this.openMarket(); return 'Knock on the market door'; }
-    if (Math.abs(this.pos.x - u.breach.x) < 0.45) { if (inp.action) { this.leaveSewer(); return null; } return 'Climb back into your tunnel'; }
-    return null;
+    // offer whichever is nearest
+    const opts: Array<[number, number, string, () => void]> = [
+      [DUKE_X, 0.7, j.story.duke ? 'Greet The Duke' : 'Talk to The Duke', () => this.openDuke()],
+      [DOOR_X, 0.55, 'Knock on the market door', () => this.openMarket()],
+      [u.breach.x, 0.45, 'Climb back into your tunnel', () => this.leaveSewer()],
+    ];
+    let best: (typeof opts)[number] | null = null;
+    for (const o of opts) if (Math.abs(this.pos.x - o[0]) < o[1] && (!best || Math.abs(this.pos.x - o[0]) < Math.abs(this.pos.x - best[0]))) best = o;
+    if (best) { if (inp.action) { best[3](); return null; } return best[2]; }
+    return this.eatAction(inp.action);
   }
 
   private dukeCut() { return this.j.story.duke ? 1 : 0.7; }
@@ -851,7 +875,7 @@ export class MoleGame {
          <p class="owner">"My lads take three in ten from everything you sell at the Market. Or pay me <b>100 Coins</b>, once, and you dig in peace."</p>`
       : `<p class="owner">"Back already? Have you got my hundred?"</p>`;
     const render = () => `${lines}<p class="fine">You have ${j.coins} Coins.</p>
-      <button type="button" class="primary" data-x="pay" ${j.coins < 100 ? 'disabled' : ''}>Pay 100 Coins</button>
+      <button type="button" class="primary wide" data-x="pay" ${j.coins < 100 ? 'disabled' : ''}>${j.coins < 100 ? `Pay 100 Coins (you need ${100 - j.coins} more)` : 'Pay 100 Coins'}</button>
       <button type="button" class="link" data-x="later">Not today</button>`;
     this.showMenu('moleduke', 'The Duke', render(), (b) => {
       if (b.dataset.x === 'later') { this.closeSell(); this.d.hud.say('Tick tock, little digger.', this.sewer.duke.root.position.clone().add(new Vector3(0, 0.3, 0)), 'The Duke'); return; }
@@ -867,7 +891,7 @@ export class MoleGame {
 
   private openMarket() {
     const j = this.j, st = j.story;
-    if (!st.mkt) { st.mkt = 1; this.d.audio.play('levelup'); this.d.hud.banner('The Animal Market', 'Found the way in'); }
+    if (!st.mkt) { st.mkt = 1; this.d.audio.play('levelup'); this.d.hud.banner('The Animal Market', 'Found the way in'); setTimeout(() => this.openMarket(), 1800); return; }
     const render = () => {
       const cut = this.dukeCut();
       const rows = Object.values(ITEMS).filter((d) => (d.kind === 'valuable' || d.kind === 'food') && count(j.items, d.id) > 0).map((d) => {
@@ -901,8 +925,8 @@ export class MoleGame {
     if ((st.stolen ?? 0) < 3) return `Steal from the market without being seen (${st.stolen ?? 0}/3). Stay under the cloth, watch the boots`;
     if (j.chapter === 2) {
       if (!st.sewer) return 'Tap Sense and listen for running water (blue). Dig down to the old sewer line';
-      if (!st.mkt) return 'Find the Animal Market door in the sewer: follow the lantern light east';
-      if (!st.duke) return (st.dukeMet ? 'Pay The Duke his 100 Coins' : 'Someone is holding court in the sewer, under the candle. Go and see') + ' (west of the market door)';
+      if (!st.mkt) return `Find the Animal Market door in the sewer: follow the lantern light ${(st.bwx ?? 0) < DOOR_X ? 'east' : 'west'}`;
+      if (!st.duke) return (st.dukeMet ? 'Pay The Duke his 100 Coins' : 'Someone is holding court in the sewer, under the candle. Go and see') + ` (${this.down ? (this.pos.x > DUKE_X ? 'west' : 'east') : 'west of the market door'})`;
     }
     return 'Chapter 3 comes next: your first crew and a burrow HQ. Keep digging, stealing and selling';
   }
@@ -911,8 +935,7 @@ export class MoleGame {
     const j = this.j, st = j.story;
     if (j.chapter === 2 && st.popped && (st.stolen ?? 0) >= 3 && st.sewer && st.mkt && st.duke) {
       j.chapter = 3;
-      this.d.hud.banner('Chapter 2 complete', 'Making a name');
-      this.d.audio.play('levelup');
+      setTimeout(() => { this.d.hud.banner('Chapter 2 complete', 'Making a name'); this.d.audio.play('levelup'); this.d.hud.goal(this.goal()); }, 2600);
       this.d.save();
     }
     if (j.chapter === 1 && (st.dug ?? 0) >= 8 && (st.worms ?? 0) >= 5 && st.sold) {
